@@ -1,0 +1,828 @@
+use crate::packet;
+use calamine::{open_workbook_auto_from_rs, Data, Range, Reader};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{HashMap, HashSet},
+    io::Cursor,
+};
+const MAX_FILE: usize = 16 * 1024 * 1024;
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SheetPreview {
+    name: String,
+    rows: usize,
+    columns: usize,
+    preview: Vec<Vec<String>>,
+}
+fn workbook(bytes: Vec<u8>) -> Result<calamine::Sheets<Cursor<Vec<u8>>>, String> {
+    if bytes.is_empty() || bytes.len() > MAX_FILE {
+        return Err("Excel 文件须为 1 字节至 16 MiB".into());
+    }
+    open_workbook_auto_from_rs(Cursor::new(bytes)).map_err(|e| format!("Excel 无法读取：{e}"))
+}
+fn cell(range: &Range<Data>, row: usize, col: usize) -> String {
+    range
+        .get_value((row as u32, col as u32))
+        .map(ToString::to_string)
+        .unwrap_or_default()
+        .trim()
+        .to_string()
+}
+fn dimensions(range: &Range<Data>) -> Result<(usize, usize), String> {
+    let (rows, cols) = range
+        .end()
+        .map(|(r, c)| (r as usize + 1, c as usize + 1))
+        .unwrap_or((0, 0));
+    if rows > 100000 || cols > 256 {
+        return Err("单表最多 100000 行、256 列".into());
+    }
+    Ok((rows, cols))
+}
+#[tauri::command]
+pub async fn inspect_signal_workbook(bytes: Vec<u8>) -> Result<Vec<SheetPreview>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut book = workbook(bytes)?;
+        let names = book.sheet_names().to_vec();
+        if names.len() > 100 {
+            return Err("工作表不能超过 100 个".into());
+        }
+        let mut result = vec![];
+        for name in names {
+            let range = book.worksheet_range(&name).map_err(|e| e.to_string())?;
+            let (rows, columns) = dimensions(&range)?;
+            let preview = (0..rows.min(30))
+                .map(|r| (0..columns).map(|c| cell(&range, r, c)).collect())
+                .collect();
+            result.push(SheetPreview {
+                name,
+                rows,
+                columns,
+                preview,
+            });
+        }
+        Ok(result)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Options {
+    pub sheet: String,
+    pub header_row: usize,
+    pub columns: HashMap<String, usize>,
+    pub base_offset: usize,
+    pub relative_offsets: bool,
+    pub endian: String,
+    pub payload_length: Option<usize>,
+    pub fallback_defaults: bool,
+    #[serde(default)]
+    pub project_filter: String,
+    #[serde(default)]
+    pub package_filter: String,
+}
+#[derive(Clone, Serialize)]
+pub struct Signal {
+    id: String,
+    row: usize,
+    system: String,
+    car: String,
+    port: String,
+    name: String,
+    description: String,
+    note: String,
+    kind: String,
+    offset: usize,
+    bit: u8,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocationConflict {
+    package_id: String,
+    byte_offset: usize,
+    bit_offset: usize,
+    signals: Vec<ConflictSignal>,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictSignal {
+    row: usize,
+    vid: String,
+    name: String,
+    kind: String,
+    default_value: String,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Report {
+    signals: Vec<Signal>,
+    default_payload_hex: String,
+    payload_length: usize,
+    warnings: Vec<String>,
+    warning_count: usize,
+    errors: Vec<String>,
+    error_count: usize,
+    skipped_rows: usize,
+    location_conflicts: Vec<LocationConflict>,
+}
+fn kind(raw: &str) -> Option<(&'static str, &'static str, usize)> {
+    Some(
+        match raw.to_uppercase().replace([' ', '_', '-'], "").as_str() {
+            "BOOLEAN1" | "BOOL" | "BOOLEAN" | "BIT" | "布尔" => ("BOOLEAN1", "bool", 1),
+            "UNSIGNED8" | "UINT8" | "U8" | "BYTE" => ("UNSIGNED8", "u8", 1),
+            "UNSIGNED16" | "UINT16" | "U16" | "UINT" | "WORD" => ("UNSIGNED16", "u16", 2),
+            "UNSIGNED32" | "UINT32" | "U32" | "UDINT" | "DWORD" => ("UNSIGNED32", "u32", 4),
+            "UNSIGNED64" | "UINT64" | "U64" | "ULINT" => ("UNSIGNED64", "u64", 8),
+            "INTEGER8" | "INT8" | "I8" | "SINT" => ("INTEGER8", "i8", 1),
+            "INTEGER16" | "INT16" | "I16" | "INT" => ("INTEGER16", "i16", 2),
+            "INTEGER32" | "INT32" | "I32" | "DINT" => ("INTEGER32", "i32", 4),
+            "INTEGER64" | "INT64" | "I64" | "LINT" => ("INTEGER64", "i64", 8),
+            "REAL32" | "REAL" | "FLOAT" | "FLOAT32" | "F32" => ("REAL32", "f32", 4),
+            "REAL64" | "LREAL" | "DOUBLE" | "FLOAT64" | "F64" => ("REAL64", "f64", 8),
+            _ => return None,
+        },
+    )
+}
+fn position(raw: &str) -> Result<usize, String> {
+    if let Ok(n) = raw.parse::<usize>() {
+        return Ok(n);
+    }
+    let n: f64 = raw
+        .parse()
+        .map_err(|_| format!("位置不是非负整数：{raw}"))?;
+    if !n.is_finite() || n < 0.0 || n.fract() != 0.0 || n > packet::MAX_PACKET as f64 {
+        return Err(format!("位置不是有效整数：{raw}"));
+    }
+    Ok(n as usize)
+}
+fn issue(messages: &mut Vec<String>, count: &mut usize, message: String) {
+    *count += 1;
+    if messages.len() < 100 {
+        messages.push(message);
+    }
+}
+fn mapped_cell(range: &Range<Data>, opts: &Options, row: usize, key: &str) -> String {
+    opts.columns
+        .get(key)
+        .map(|&col| cell(range, row, col))
+        .unwrap_or_default()
+}
+fn filtered_out(range: &Range<Data>, opts: &Options, row: usize) -> bool {
+    (!opts.project_filter.is_empty()
+        && mapped_cell(range, opts, row, "project") != opts.project_filter)
+        || (!opts.package_filter.is_empty()
+            && mapped_cell(range, opts, row, "package") != opts.package_filter)
+}
+// Check source positions before type/default parsing or bit normalization. Even rows
+// with another error must appear in the complete list of affected VIDs.
+fn location_conflicts(range: &Range<Data>, opts: &Options, rows: usize) -> Vec<LocationConflict> {
+    let mut locations: HashMap<(String, usize, usize), Vec<ConflictSignal>> = HashMap::new();
+    for row in opts.header_row..rows {
+        if filtered_out(range, opts, row) {
+            continue;
+        }
+        let get = |key: &str| mapped_cell(range, opts, row, key);
+        if get("id").is_empty() && get("kind").is_empty() && get("offset").is_empty() {
+            continue;
+        }
+        let package = get("package");
+        let Ok(offset) = position(&get("offset")) else {
+            continue;
+        };
+        let raw_bit = get("bit");
+        let Ok(bit) = position(if raw_bit.is_empty() { "0" } else { &raw_bit }) else {
+            continue;
+        };
+        if package.is_empty() || bit > 7 {
+            continue;
+        }
+        locations
+            .entry((package, offset, bit))
+            .or_default()
+            .push(ConflictSignal {
+                row: row + 1,
+                vid: get("id"),
+                name: get("name"),
+                kind: get("kind"),
+                default_value: get("default"),
+            });
+    }
+    let mut conflicts: Vec<_> = locations
+        .into_iter()
+        .filter(|(_, signals)| signals.len() > 1)
+        .map(
+            |((package_id, byte_offset, bit_offset), signals)| LocationConflict {
+                package_id,
+                byte_offset,
+                bit_offset,
+                signals,
+            },
+        )
+        .collect();
+    conflicts.sort_by_key(|c| c.signals[0].row);
+    conflicts
+}
+fn parse(range: &Range<Data>, opts: &Options) -> Result<Report, String> {
+    let (rows, cols) = dimensions(range)?;
+    if opts.header_row == 0
+        || opts.header_row >= rows
+        || opts.base_offset > packet::MAX_PACKET
+        || !["be", "le"].contains(&opts.endian.as_str())
+    {
+        return Err("表头行、载荷基准或字节序配置无效".into());
+    }
+    for key in ["id", "kind", "offset", "package"] {
+        if !opts.columns.contains_key(key) {
+            return Err(format!("请映射必填列：{key}"));
+        }
+    }
+    if opts.columns.values().any(|&c| c >= cols) {
+        return Err("映射列超出工作表范围".into());
+    }
+    if !opts.project_filter.is_empty() && !opts.columns.contains_key("project") {
+        return Err("请先映射项目号列".into());
+    }
+    let mut result = Report {
+        signals: vec![],
+        default_payload_hex: String::new(),
+        payload_length: 0,
+        warnings: vec![],
+        warning_count: 0,
+        errors: vec![],
+        error_count: 0,
+        skipped_rows: 0,
+        location_conflicts: location_conflicts(range, opts, rows),
+    };
+    for conflict in &result.location_conflicts {
+        issue(
+            &mut result.errors,
+            &mut result.error_count,
+            format!(
+                "包 ID {}、字节偏移 {}、位偏移 {} 重复（{} 行），请查看位置冲突明细",
+                conflict.package_id,
+                conflict.byte_offset,
+                conflict.bit_offset,
+                conflict.signals.len()
+            ),
+        );
+    }
+    let mut defaults = vec![];
+    let mut ids = HashSet::new();
+    let mut max_end = 0usize;
+    for r in opts.header_row..rows {
+        let get = |key: &str| mapped_cell(range, opts, r, key);
+        if filtered_out(range, opts, r) {
+            result.skipped_rows += 1;
+            continue;
+        }
+        let id = get("id");
+        let raw_kind = get("kind");
+        let raw_offset = get("offset");
+        if id.is_empty() && raw_kind.is_empty() && raw_offset.is_empty() {
+            result.skipped_rows += 1;
+            continue;
+        }
+        let parsed = (|| {
+            if get("package").is_empty() {
+                return Err(format!("VID {id}：包 ID 为空，无法校验位置唯一性"));
+            }
+            if id.is_empty() || id.len() > 128 {
+                return Err("信号 ID 为空或过长".to_string());
+            }
+            if let Some(Data::Float(n)) = range.get_value((r as u32, opts.columns["id"] as u32)) {
+                if n.abs() > 9_007_199_254_740_991.0 {
+                    return Err("数值型 VID 超出精确范围，请在 Excel 中将 VID 保存为文本".into());
+                }
+            }
+            if !ids.insert(id.clone()) {
+                return Err(format!("VID 重复：{id}，请筛选项目/分包或整理源表"));
+            }
+            let (canonical, wire_kind, width) =
+                kind(&raw_kind).ok_or_else(|| format!("不支持的数据类型：{raw_kind}"))?;
+            let address = position(&raw_offset)?;
+            let relative = if opts.relative_offsets {
+                address
+            } else {
+                address
+                    .checked_sub(opts.base_offset)
+                    .ok_or("字节偏移小于载荷基准")?
+            };
+            let end = relative.checked_add(width).ok_or("偏移溢出")?;
+            if end > packet::MAX_PACKET {
+                return Err("点位超出 1 MiB 载荷上限".into());
+            }
+            let mut bit = if get("bit").is_empty() {
+                0
+            } else {
+                position(&get("bit"))?
+            };
+            if bit > 7 {
+                return Err("位偏移须为0–7".into());
+            }
+            if canonical != "BOOLEAN1" && bit != 0 {
+                issue(&mut result.warnings, &mut result.warning_count, format!("第{}行 VID {id}：{canonical} 按完整字节解析，原位偏移 {bit} 不参与编码，已归一为0", r+1));
+                bit = 0;
+            }
+            let raw_default = get("default");
+            let value = match raw_default.to_lowercase().as_str() {
+                "true" => "1".to_string(),
+                "false" => "0".to_string(),
+                _ => raw_default.clone(),
+            };
+            let encoded = match crate::generator::encode(&value, wire_kind, &opts.endian) {
+                Ok(b) => b,
+                Err(e) => {
+                    if !opts.fallback_defaults {
+                        return Err(format!("默认值「{raw_default}」无效：{e}"));
+                    }
+                    issue(
+                        &mut result.warnings,
+                        &mut result.warning_count,
+                        format!("第{}行 VID {id}：默认值「{raw_default}」置0（{e}）", r + 1),
+                    );
+                    vec![0; width]
+                }
+            };
+            max_end = max_end.max(end);
+            defaults.push((relative, bit as u8, canonical == "BOOLEAN1", encoded, r + 1));
+            result.signals.push(Signal {
+                id: id.clone(),
+                row: r + 1,
+                system: get("system"),
+                car: get("car"),
+                port: get("port"),
+                name: if get("name").is_empty() {
+                    id
+                } else {
+                    get("name")
+                },
+                description: get("description"),
+                note: get("note"),
+                kind: canonical.into(),
+                offset: relative + opts.base_offset,
+                bit: bit as u8,
+            });
+            Ok::<_, String>(())
+        })();
+        if let Err(error) = parsed {
+            issue(
+                &mut result.errors,
+                &mut result.error_count,
+                format!("第{}行：{error}", r + 1),
+            );
+        }
+        if result.signals.len() > 30000 {
+            return Err("单份点表最多30000个信号".into());
+        }
+    }
+    if result.signals.is_empty() {
+        if result.error_count > 0 {
+            return Ok(result);
+        }
+        return Err("未发现有效信号，请检查工作表、表头行、列映射和筛选条件".into());
+    }
+    let length = opts.payload_length.unwrap_or(max_end);
+    if length < max_end || length > packet::MAX_PACKET {
+        issue(
+            &mut result.errors,
+            &mut result.error_count,
+            format!("载荷长度须至少为 {max_end} 字节，且不超过1 MiB"),
+        );
+        return Ok(result);
+    }
+    let mut body = vec![0u8; length];
+    let mut assigned: HashMap<(usize, u8), (bool, usize)> = HashMap::new();
+    for (offset, bit, boolean, bytes, row) in defaults {
+        for (i, byte) in bytes.iter().enumerate() {
+            let mask = if boolean { 1u8 << bit } else { 255 };
+            let bits = if boolean { *byte << bit } else { *byte };
+            for shift in 0..8 {
+                if mask & (1 << shift) != 0 {
+                    let value = bits & (1 << shift) != 0;
+                    let key = (offset + i, shift);
+                    if let Some((old, previous)) = assigned.get(&key) {
+                        if *old != value {
+                            issue(
+                                &mut result.errors,
+                                &mut result.error_count,
+                                format!(
+                                    "第{row}行默认值与第{previous}行在载荷字节{}的bit{shift}冲突",
+                                    offset + i
+                                ),
+                            );
+                        }
+                    }
+                    assigned.insert(key, (value, row));
+                }
+            }
+            body[offset + i] = (body[offset + i] & !mask) | (bits & mask);
+        }
+    }
+    result.default_payload_hex = packet::hex(&body);
+    result.payload_length = length;
+    Ok(result)
+}
+#[tauri::command]
+pub async fn import_signal_workbook(bytes: Vec<u8>, options: Options) -> Result<Report, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut book = workbook(bytes)?;
+        let range = book
+            .worksheet_range(&options.sheet)
+            .map_err(|e| e.to_string())?;
+        parse(&range, &options)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // A real multi-sheet XLSX exercises the same command boundary as the UI.
+    fn test_workbook() -> Vec<u8> {
+        use std::io::Write;
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let entries = [
+            (
+                "[Content_Types].xml",
+                r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>"#,
+            ),
+            (
+                "xl/workbook.xml",
+                r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="说明" sheetId="1" r:id="rId1"/><sheet name="全量表" sheetId="2" r:id="rId2"/></sheets></workbook>"#,
+            ),
+            (
+                "xl/_rels/workbook.xml.rels",
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>"#,
+            ),
+            (
+                "xl/worksheets/sheet1.xml",
+                r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>请选择全量表</t></is></c></row></sheetData></worksheet>"#,
+            ),
+            (
+                "xl/worksheets/sheet2.xml",
+                r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="2"><c r="A2" t="inlineStr"><is><t>包 ID</t></is></c><c r="B2" t="inlineStr"><is><t>VID</t></is></c><c r="C2" t="inlineStr"><is><t>默认值</t></is></c><c r="D2" t="inlineStr"><is><t>字节偏移</t></is></c><c r="E2" t="inlineStr"><is><t>数据类型</t></is></c><c r="F2" t="inlineStr"><is><t>位偏移</t></is></c></row><row r="3"><c r="A3"><v>1</v></c><c r="B3" t="inlineStr"><is><t>VID-A</t></is></c><c r="C3"><v>1</v></c><c r="D3"><v>35</v></c><c r="E3" t="inlineStr"><is><t>BOOL</t></is></c><c r="F3"><v>2</v></c></row><row r="4"><c r="A4"><v>1</v></c><c r="B4" t="inlineStr"><is><t>VID-B</t></is></c><c r="C4"><v>1</v></c><c r="D4"><v>35</v></c><c r="E4" t="inlineStr"><is><t>BOOL</t></is></c><c r="F4"><v>2</v></c></row></sheetData></worksheet>"#,
+            ),
+        ];
+        for (name, content) in entries {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(content.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+    #[tokio::test]
+    async fn commands_read_selected_sheet_header_and_custom_column_mapping() {
+        let bytes = test_workbook();
+        let sheets = inspect_signal_workbook(bytes.clone()).await.unwrap();
+        assert_eq!(
+            sheets.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+            vec!["说明", "全量表"]
+        );
+        assert_eq!(sheets[1].rows, 4);
+        assert_eq!(sheets[1].preview[1][0], "包 ID");
+        assert_eq!(sheets[1].preview[2][1], "VID-A");
+        let mut opts = options();
+        opts.sheet = "全量表".into();
+        opts.header_row = 2;
+        opts.columns = HashMap::from([
+            ("package".into(), 0),
+            ("id".into(), 1),
+            ("default".into(), 2),
+            ("offset".into(), 3),
+            ("kind".into(), 4),
+            ("bit".into(), 5),
+        ]);
+        let report = import_signal_workbook(bytes.clone(), opts.clone())
+            .await
+            .unwrap();
+        assert_eq!(report.error_count, 1);
+        assert_eq!(report.location_conflicts[0].signals[0].row, 3);
+        assert_eq!(report.location_conflicts[0].signals[1].vid, "VID-B");
+        opts.sheet = "说明".into();
+        assert!(import_signal_workbook(bytes, opts).await.is_err());
+    }
+    fn options() -> Options {
+        Options {
+            sheet: "points".into(),
+            header_row: 1,
+            columns: HashMap::from([
+                ("id".into(), 0),
+                ("kind".into(), 1),
+                ("offset".into(), 2),
+                ("bit".into(), 3),
+                ("default".into(), 4),
+                ("package".into(), 5),
+            ]),
+            base_offset: 35,
+            relative_offsets: false,
+            endian: "be".into(),
+            payload_length: None,
+            fallback_defaults: false,
+            project_filter: String::new(),
+            package_filter: String::new(),
+        }
+    }
+    fn range(rows: &[&[&str]]) -> Range<Data> {
+        let mut range = Range::new((0, 0), (rows.len() as u32 - 1, 5));
+        for (r, row) in rows.iter().enumerate() {
+            if row.len() <= 5 {
+                range.set_value((r as u32, 5), Data::String("1".into()));
+            }
+            for (c, v) in row.iter().enumerate() {
+                range.set_value((r as u32, c as u32), Data::String(v.to_string()));
+            }
+        }
+        range
+    }
+    #[test]
+    fn encodes_defaults_and_preserves_individual_boolean_bits() {
+        let rows = range(&[
+            &["id", "type", "offset", "bit", "default"],
+            &["A", "UINT16", "35", "0", "4660"],
+            &["B", "BOOL", "37", "0", "1"],
+            &["C", "BOOL", "37", "5", "1"],
+            &["D", "FLOAT", "38", "0", "1.5"],
+        ]);
+        let report = parse(&rows, &options()).unwrap();
+        assert_eq!(report.error_count, 0);
+        assert_eq!(report.payload_length, 7);
+        assert_eq!(report.default_payload_hex, "12 34 21 3F C0 00 00");
+        let mut le = options();
+        le.endian = "le".into();
+        le.relative_offsets = true;
+        le.base_offset = 0;
+        let report = parse(
+            &range(&[
+                &["id", "type", "offset", "bit", "default"],
+                &["A", "INT64", "0", "0", "-2"],
+            ]),
+            &le,
+        )
+        .unwrap();
+        assert_eq!(report.default_payload_hex, "FE FF FF FF FF FF FF FF");
+    }
+    #[test]
+    fn imports_zero_and_hex_defaults_without_losing_integer_precision() {
+        let rows = range(&[
+            &["id", "type", "offset", "bit", "default"],
+            &["ZERO", "UINT32", "35", "0", "0"],
+            &["MAX32", "UINT32", "39", "0", "0xFFFFFFFF"],
+            &["MAX64", "UINT64", "43", "0", "0XFFFFFFFFFFFFFFFF"],
+            &["WORD", "UINT16", "51", "0", " 0x1234 "],
+            &["FLAG", "BOOL", "53", "3", "0x1"],
+        ]);
+        let report = parse(&rows, &options()).unwrap();
+        assert_eq!(report.error_count, 0);
+        assert_eq!(report.warning_count, 0);
+        assert_eq!(
+            report.default_payload_hex,
+            "00 00 00 00 FF FF FF FF FF FF FF FF FF FF FF FF 12 34 08"
+        );
+        let mut le = options();
+        le.endian = "le".into();
+        let report = parse(&rows, &le).unwrap();
+        assert_eq!(report.error_count, 0);
+        assert_eq!(
+            report.default_payload_hex,
+            "00 00 00 00 FF FF FF FF FF FF FF FF FF FF FF FF 34 12 08"
+        );
+    }
+    #[test]
+    fn reports_out_of_range_and_malformed_hex_defaults_instead_of_truncating() {
+        let rows = range(&[
+            &["id", "type", "offset", "bit", "default"],
+            &["OVERFLOW", "UINT32", "35", "0", "0x100000000"],
+            &["SIGNED", "INT32", "39", "0", "0xFFFFFFFF"],
+            &["BAD", "UINT16", "43", "0", "0xGG"],
+        ]);
+        let strict = parse(&rows, &options()).unwrap();
+        assert_eq!(strict.error_count, 3);
+        let mut fallback = options();
+        fallback.fallback_defaults = true;
+        let report = parse(&rows, &fallback).unwrap();
+        assert_eq!(report.error_count, 0);
+        assert_eq!(report.warning_count, 3);
+        assert_eq!(report.default_payload_hex, "00 00 00 00 00 00 00 00 00 00");
+    }
+    #[test]
+    fn reports_bad_defaults_duplicate_ids_invalid_bits_and_overlaps() {
+        let rows = range(&[
+            &["id", "type", "offset", "bit", "default"],
+            &["A", "UINT8", "35", "0", "300"],
+            &["A", "UINT8", "36", "0", "1"],
+            &["B", "BOOL", "37", "8", "1"],
+            &["C", "UINT8", "35", "0", "1"],
+        ]);
+        let mut opts = options();
+        opts.fallback_defaults = true;
+        let report = parse(&rows, &opts).unwrap();
+        assert_eq!(report.warning_count, 1);
+        assert!(report.error_count >= 3);
+        opts.payload_length = Some(0);
+        assert!(parse(&rows, &opts)
+            .unwrap()
+            .errors
+            .iter()
+            .any(|e| e.contains("载荷长度")));
+        opts.header_row = 0;
+        assert!(parse(&rows, &opts).is_err());
+    }
+    #[test]
+    fn rejects_duplicate_locations_even_with_identical_defaults_and_lists_every_vid() {
+        let rows = range(&[
+            &["id", "type", "offset", "bit", "default", "package", "name"],
+            &["VID-A", "BOOL", "35", "2", "1", "P1", "门状态"],
+            &["VID-B", "BOOL", "35.0", "2.0", "1", "P1", "开门状态"],
+            &["VID-C", "BOOL", "35", "2", "1", "P1", "第三信号"],
+        ]);
+        let mut opts = options();
+        opts.columns.insert("name".into(), 6);
+        let report = parse(&rows, &opts).unwrap();
+        assert_eq!(report.error_count, 1);
+        let conflict = &report.location_conflicts[0];
+        assert_eq!(
+            (
+                &*conflict.package_id,
+                conflict.byte_offset,
+                conflict.bit_offset
+            ),
+            ("P1", 35, 2)
+        );
+        assert_eq!(
+            conflict
+                .signals
+                .iter()
+                .map(|s| (&*s.vid, s.row))
+                .collect::<Vec<_>>(),
+            vec![("VID-A", 2), ("VID-B", 3), ("VID-C", 4)]
+        );
+        assert_eq!(conflict.signals[0].name, "门状态");
+        assert_eq!(conflict.signals[0].default_value, "1");
+    }
+    #[test]
+    fn permits_distinct_bits_packages_and_byte_offsets() {
+        let rows = range(&[
+            &["id", "type", "offset", "bit", "default", "package"],
+            &["A", "BOOL", "35", "0", "0", "P1"],
+            &["B", "BOOL", "35", "1", "0", "P1"],
+            &["C", "BOOL", "35", "0", "0", "P2"],
+            &["D", "BOOL", "36", "0", "0", "P1"],
+        ]);
+        let report = parse(&rows, &options()).unwrap();
+        assert_eq!(report.error_count, 0);
+        assert!(report.location_conflicts.is_empty());
+    }
+    #[test]
+    fn uses_source_bits_and_offsets_before_normalization_and_keeps_invalid_rows() {
+        let rows = range(&[
+            &["id", "type", "offset", "bit", "default", "package"],
+            &["A", "UINT8", "0", "3", "0", "P1"],
+            &["B", "UINT8", "0", "3", "0", "P1"],
+            &["C", "UNKNOWN", "1", "", "bad", "P1"],
+            &["C", "BOOL", "1", "0", "bad", "P1"],
+        ]);
+        let mut opts = options();
+        opts.relative_offsets = true;
+        let report = parse(&rows, &opts).unwrap();
+        assert_eq!(report.location_conflicts.len(), 2);
+        assert_eq!(report.location_conflicts[0].byte_offset, 0);
+        assert_eq!(report.location_conflicts[0].bit_offset, 3);
+        assert_eq!(report.location_conflicts[1].signals.len(), 2);
+        assert_eq!(report.signals[0].bit, 0);
+        // All rows can fail normal parsing; conflict details must still survive.
+        opts.relative_offsets = false;
+        let report = parse(&rows, &opts).unwrap();
+        assert!(report.signals.is_empty());
+        assert_eq!(report.location_conflicts.len(), 2);
+        // A too-short payload must not discard the detailed report either.
+        opts.relative_offsets = true;
+        opts.payload_length = Some(0);
+        assert_eq!(parse(&rows, &opts).unwrap().location_conflicts.len(), 2);
+    }
+    #[test]
+    fn validates_only_rows_matching_both_filters() {
+        let rows = range(&[
+            &[
+                "id", "type", "offset", "bit", "default", "package", "project",
+            ],
+            &["A", "BOOL", "35", "0", "0", "P1", "X"],
+            &["B", "BOOL", "35", "0", "0", "P1", "Y"],
+            &["C", "BOOL", "35", "1", "0", "P2", "X"],
+            &["D", "BOOL", "35", "1", "0", "P2", "X"],
+        ]);
+        let mut opts = options();
+        opts.columns.insert("project".into(), 6);
+        opts.project_filter = "X".into();
+        opts.package_filter = "P1".into();
+        let report = parse(&rows, &opts).unwrap();
+        assert_eq!(report.error_count, 0);
+        assert_eq!(report.signals.len(), 1);
+        assert_eq!(report.skipped_rows, 3);
+        opts.columns.remove("project");
+        assert!(parse(&rows, &opts).err().unwrap().contains("映射项目号"));
+    }
+    #[test]
+    fn requires_package_ids_and_treats_an_unmapped_bit_as_zero() {
+        let rows = range(&[
+            &["id", "type", "offset", "bit", "default", "package"],
+            &["A", "BOOL", "35", "2", "0", "P1"],
+            &["B", "BOOL", "35", "3", "0", "P1"],
+            &["C", "BOOL", "35", "4", "0", ""],
+        ]);
+        let mut opts = options();
+        opts.columns.remove("bit");
+        let report = parse(&rows, &opts).unwrap();
+        assert_eq!(report.error_count, 2);
+        assert_eq!(report.location_conflicts[0].bit_offset, 0);
+        assert!(report
+            .errors
+            .iter()
+            .any(|e| e.contains("VID C：包 ID 为空")));
+        opts.columns.remove("package");
+        assert!(parse(&rows, &opts).err().unwrap().contains("package"));
+    }
+    #[test]
+    fn never_truncates_location_conflicts_at_the_generic_error_limit() {
+        let mut rows = Range::new((0, 0), (302, 5));
+        for r in 1..=302 {
+            for (c, value) in [
+                format!("VID-{r}"),
+                "BOOL".into(),
+                (35 + (r - 1) / 2).to_string(),
+                "0".into(),
+                "0".into(),
+                "P1".into(),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                rows.set_value((r, c as u32), Data::String(value));
+            }
+        }
+        let report = parse(&rows, &options()).unwrap();
+        assert_eq!(report.error_count, 151);
+        assert_eq!(report.errors.len(), 100);
+        assert_eq!(report.location_conflicts.len(), 151);
+        assert_eq!(
+            report.location_conflicts.last().unwrap().signals[1].vid,
+            "VID-302"
+        );
+        let json = serde_json::to_value(report).unwrap();
+        assert_eq!(json["locationConflicts"][150]["signals"][1]["row"], 303);
+    }
+    #[test]
+    #[ignore = "Requires SENDP_POINT_WORKBOOK to point to the supplied Excel fixture"]
+    fn real_workbook_matches_builtin_defaults_and_reports_duplicate_locations() {
+        let path = std::env::var("SENDP_POINT_WORKBOOK").expect("Set SENDP_POINT_WORKBOOK");
+        let mut book = workbook(std::fs::read(path).unwrap()).unwrap();
+        let range = book.worksheet_range("全量表").unwrap();
+        let mut opts = options();
+        opts.fallback_defaults = true;
+        opts.payload_length = Some(13904);
+        opts.columns = HashMap::from([
+            ("id".into(), 0),
+            ("system".into(), 2),
+            ("port".into(), 4),
+            ("name".into(), 6),
+            ("description".into(), 7),
+            ("note".into(), 8),
+            ("car".into(), 9),
+            ("default".into(), 11),
+            ("kind".into(), 12),
+            ("offset".into(), 13),
+            ("bit".into(), 14),
+            ("package".into(), 10),
+        ]);
+        let report = parse(&range, &opts).unwrap();
+        assert_eq!(
+            report.error_count,
+            report.location_conflicts.len(),
+            "{:?}",
+            report.errors
+        );
+        println!(
+            "signals={}, payload={}, warnings={}, errors={}",
+            report.signals.len(),
+            report.payload_length,
+            report.warning_count,
+            report.error_count
+        );
+        assert_eq!(report.signals.len(), 24595);
+        assert_eq!(report.payload_length, 13904);
+        let builtin: serde_json::Value =
+            serde_json::from_str(include_str!("../../src/pma8t/template.json")).unwrap();
+        let payload = builtin["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["id"] == "payload")
+            .unwrap()["value"]
+            .as_str()
+            .unwrap();
+        assert_eq!(
+            report.default_payload_hex.to_lowercase(),
+            payload.to_lowercase()
+        );
+    }
+}

@@ -1,0 +1,475 @@
+import { assertTemplateMode } from "./types";
+import type { PointTable } from "./pointTables";
+import { validateJsonMessage } from "./jsonMessages";
+import {
+  generatorTarget,
+  isBooleanSignal,
+  numericKind,
+  validateGenerator,
+} from "./signalGenerators";
+import type { SignalGenerator, GeneratorTarget } from "./signalGenerators";
+import type { Field, Packet, Payload, Template, Workspace } from "./types";
+import {
+  defaultPayload,
+  defaultSignalValue,
+  payloadBytes,
+  setSignalValue,
+  signalValue,
+} from "./pma8tSignals";
+import type { Pma8tSignal } from "./pma8tSignals";
+
+export type SendCase = {
+  variables?: Record<string, string>;
+  jsonText?: string;
+  id: string;
+  name: string;
+  connectionId: string;
+  connectionIds?: string[];
+  intervalMs: number;
+  count: number;
+  signals: Record<string, string>;
+  trainNumber?: string;
+  generators?: Record<string, SignalGenerator>;
+  generatorOffsetMinutes?: number;
+};
+export type Project = {
+  id: string;
+  name: string;
+  description: string;
+  templateId: string;
+  connectionIds: string[];
+  cases: SendCase[];
+  configured?: boolean;
+  trainNumbers?: string[];
+};
+export type CaseSignal = {
+  key: string;
+  name: string;
+  description: string;
+  system: string;
+  kind: string;
+  defaultValue: string;
+  pma?: Pma8tSignal;
+  field?: Field;
+  table?: PointTable;
+};
+export const caseKey = (projectId: string, caseId: string) =>
+  `${projectId}/${caseId}`;
+export const caseConnectionIds = (item: SendCase) =>
+  item.connectionIds ?? (item.connectionId ? [item.connectionId] : []);
+export function newProject(ws: Workspace): Project {
+  return {
+    id: crypto.randomUUID(),
+    name: "新项目",
+    description: "",
+    templateId: (
+      ws.templates.find((t) => t.profile === "pma8t-v08") ?? ws.templates[0]
+    ).id,
+    connectionIds: [ws.connections[0].id],
+    cases: [],
+  };
+}
+export function newCase(project: Project): SendCase {
+  return {
+    id: crypto.randomUUID(),
+    name: `用例 ${project.cases.length + 1}`,
+    connectionId: project.connectionIds[0] ?? "",
+    connectionIds: project.connectionIds.slice(0, 1),
+    intervalMs: 500,
+    count: 10,
+    signals: {},
+  };
+}
+
+export function caseSignals(
+  template: Template,
+  metadata: Pma8tSignal[],
+  table?: PointTable,
+): CaseSignal[] {
+  if (template.signalTable && !table) return [];
+  if (template.signalTable || template.profile === "pma8t-v08")
+    return metadata.map((pma) => ({
+      key: template.signalTable ? `point:${pma.id}` : `pma:${pma.row}`,
+      name: pma.name || pma.id,
+      description: `${pma.id} · ${pma.description} · 字节 ${pma.offset}${pma.kind === "BOOLEAN1" ? ` / bit ${pma.bit}` : ""}`,
+      system: pma.system,
+      kind: pma.kind,
+      defaultValue: String(defaultSignalValue(pma, table?.defaultPayloadHex)),
+      table,
+      pma,
+    }));
+  const result: CaseSignal[] = [];
+  function walk(fields: Field[], path = "报文字段") {
+    for (const field of fields) {
+      if (!field.enabled) continue;
+      if (field.kind === "group")
+        walk(field.children, `${path} / ${field.name}`);
+      else if (
+        /^(?:u(?:8|16|32|64)|i(?:8|16|32|64)|f(?:32|64)|string|hex|file)$/.test(
+          field.kind,
+        )
+      )
+        result.push({
+          key: `field:${field.id}`,
+          name: field.name,
+          description: `${path} · ${field.id}`,
+          system: path,
+          kind: field.kind,
+          defaultValue: field.value,
+          field,
+        });
+    }
+  }
+  walk(template.fields);
+  return result;
+}
+
+export function validateCaseVariables(value: unknown) {
+  if (value === undefined) return;
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.keys(value).length > 1000 ||
+    Object.entries(value).some(
+      ([key, entry]) =>
+        !key ||
+        /[{}\r\n]/.test(key) ||
+        ["seq", "timestamp", "random"].includes(key) ||
+        typeof entry !== "string" ||
+        entry.length > 1048576,
+    )
+  )
+    throw new Error(
+      "用例变量配置无效：值须为字符串，不能覆盖内置 seq、timestamp、random。",
+    );
+}
+
+export function buildCasePayload(
+  template: Template,
+  item: SendCase,
+  definitions: CaseSignal[],
+): Payload {
+  assertTemplateMode(template, true);
+  if (!item.name.trim()) throw new Error("请填写用例名称。");
+  if (
+    !Number.isSafeInteger(item.intervalMs) ||
+    item.intervalMs < 10 ||
+    item.intervalMs > 86400000
+  )
+    throw new Error("发送间隔须为 10 至 86400000 毫秒。");
+  if (!Number.isSafeInteger(item.count) || item.count < 0)
+    throw new Error("发送次数须为非负整数，0 表示持续发送。");
+  if (item.jsonText !== undefined) {
+    validateJsonMessage(item.jsonText);
+    return {
+      mode: "json",
+      value: item.jsonText,
+      encoding: "utf-8",
+      escape: false,
+      suffix: "",
+      packet: { fields: [], variables: {}, sequence: 0 },
+    };
+  }
+  const byKey = new Map(definitions.map((s) => [s.key, s]));
+  for (const key of Object.keys(item.signals))
+    if (!byKey.has(key))
+      throw new Error(`信号 ${key} 已不存在，请重新选择报文或信号。`);
+  const rules = item.generators ?? {};
+  for (const [key, value] of Object.entries(item.signals)) {
+    const signal = byKey.get(key)!;
+    if (
+      !rules[key] &&
+      isBooleanSignal(signal) &&
+      value !== "0" &&
+      value !== "1"
+    )
+      throw new Error(
+        `信号「${signal.name}」为布尔类型，常量值只能为 0 或 1。`,
+      );
+  }
+  if (Object.keys(rules).length > 128)
+    throw new Error("每用例最多 128 个动态信号。");
+  for (const [key, rule] of Object.entries(rules)) {
+    if (!Object.hasOwn(item.signals, key) || !byKey.has(key))
+      throw new Error("动态信号须先勾选且仍存在于点表中。");
+    validateGenerator(rule);
+    if (!numericKind(byKey.get(key)!))
+      throw new Error("动态生成仅支持数值或布尔信号。");
+  }
+  if (
+    item.generatorOffsetMinutes !== undefined &&
+    (!Number.isInteger(item.generatorOffsetMinutes) ||
+      Math.abs(item.generatorOffsetMinutes) > 1439)
+  )
+    throw new Error("函数时区偏移须为 -1439 至 1439 分钟。");
+  const generators: GeneratorTarget[] = [];
+  const fields = structuredClone(template.fields);
+  validateCaseVariables(item.variables);
+  const variables = { ...template.variables, ...item.variables };
+  if (
+    !Object.hasOwn(item.variables ?? {}, "trainNumber") &&
+    item.trainNumber !== undefined &&
+    item.trainNumber !== ""
+  ) {
+    if (!/^\d{1,4}$/.test(item.trainNumber))
+      throw new Error("列车编号须为 1–4 位数字。");
+    if (template.profile === "pma8t-v08") {
+      const train = fields.find((f) => f.id === "train");
+      if (train?.kind === "string") train.value = "${trainNumber}";
+    }
+    const usesTrain = (items: Field[]): boolean =>
+      items.some(
+        (f) => f.value.includes("${trainNumber}") || usesTrain(f.children),
+      );
+    if (!usesTrain(fields))
+      throw new Error(
+        "当前报文未使用 ${trainNumber} 变量，请先在列车编号字段绑定该变量。",
+      );
+    variables.trainNumber = item.trainNumber.padStart(4, "0");
+  }
+  if (template.signalTable || template.profile === "pma8t-v08") {
+    const table = definitions[0]?.table;
+    if (template.signalTable && table?.source.id !== template.signalTable.id)
+      throw new Error("项目点表尚未加载，请等待或重新导入Excel点表。");
+    const payloadId = template.signalTable?.fieldId ?? "payload";
+    const payload = fields.find((f) => f.id === payloadId);
+    if (
+      !payload ||
+      !payload.enabled ||
+      payload.kind !== "hex" ||
+      payload.repeat !== "1" ||
+      payload.condition
+    )
+      throw new Error("点表载荷需要启用且只输出一次的 HEX 字段。");
+    let bytes = payloadBytes(table?.defaultPayloadHex ?? defaultPayload());
+    for (const [key, value] of Object.entries(item.signals)) {
+      const signal = byKey.get(key)!;
+      if (rules[key]) {
+        if (rules[key].mode === "random") {
+          const range = rules[key] as Extract<
+            SignalGenerator,
+            { mode: "random" }
+          >;
+          setSignalValue(bytes, signal.pma!, range.min);
+          setSignalValue(bytes, signal.pma!, range.max);
+        }
+      } else bytes = setSignalValue(bytes, signal.pma!, value);
+      if (Object.keys(rules).length)
+        generators.push(
+          generatorTarget(signal, rules[key] ?? { mode: "constant", value }),
+        );
+    }
+    // Aliases can share bits. Reject contradictory overrides rather than silently choosing an order.
+    for (const [key, value] of Object.entries(item.signals)) {
+      const signal = byKey.get(key)!;
+      const actual = signalValue(bytes, signal.pma!);
+      const expected = rules[key]
+        ? actual
+        : typeof actual === "bigint"
+          ? BigInt(value)
+          : signal.kind === "REAL32"
+            ? Math.fround(Number(value))
+            : Number(value);
+      if (!rules[key] && actual !== expected)
+        throw new Error(
+          `信号「${signal.name}」与其他选中信号的共享字节取值冲突。`,
+        );
+    }
+    payload.value = Array.from(bytes, (b) =>
+      b.toString(16).padStart(2, "0"),
+    ).join(" ");
+  } else {
+    function apply(fields: Field[]) {
+      for (const field of fields) {
+        const key = `field:${field.id}`;
+        if (Object.hasOwn(item.signals, key)) {
+          if (rules[key])
+            generators.push(generatorTarget(byKey.get(key)!, rules[key]));
+          else field.value = item.signals[key];
+        }
+        apply(field.children);
+      }
+    }
+    apply(fields);
+  }
+  return {
+    mode: "builder",
+    value: "",
+    encoding: "utf-8",
+    escape: false,
+    suffix: "",
+    packet: {
+      fields,
+      variables,
+      sequence: 0,
+      ...(generators.length
+        ? {
+            generators,
+            generatorOffsetMinutes: item.generatorOffsetMinutes ?? 480,
+          }
+        : {}),
+    },
+  };
+}
+
+export function actualSignalValue(
+  bytes: readonly number[] | Uint8Array,
+  packet: Pick<Packet, "spans">,
+  signal: CaseSignal,
+): string {
+  if (!bytes.length) return "—";
+  if (signal.pma) {
+    const span = packet.spans.find(
+      (s) => s.id === (signal.pma?.payloadFieldId ?? "payload"),
+    );
+    if (!span) return "无载荷定位";
+    try {
+      return String(
+        signalValue(
+          Uint8Array.from(bytes.slice(span.offset, span.offset + span.length)),
+          signal.pma,
+        ),
+      );
+    } catch {
+      return "报文长度不足";
+    }
+  }
+  function find(spans: Packet["spans"]): Packet["spans"][number] | undefined {
+    for (const span of spans) {
+      if (span.id === signal.field?.id) return span;
+      const child = find(span.children ?? []);
+      if (child) return child;
+    }
+  }
+  const span = find(packet.spans);
+  if (!span || span.offset + span.length > bytes.length) return "未输出";
+  const data = Uint8Array.from(
+    bytes.slice(span.offset, span.offset + span.length),
+  );
+  const view = new DataView(data.buffer);
+  const le = signal.field?.endian === "le";
+  const readers: Record<string, () => unknown> = {
+    u8: () => view.getUint8(0),
+    i8: () => view.getInt8(0),
+    u16: () => view.getUint16(0, le),
+    i16: () => view.getInt16(0, le),
+    u32: () => view.getUint32(0, le),
+    i32: () => view.getInt32(0, le),
+    u64: () => view.getBigUint64(0, le),
+    i64: () => view.getBigInt64(0, le),
+    f32: () => view.getFloat32(0, le),
+    f64: () => view.getFloat64(0, le),
+    string: () =>
+      new TextDecoder(
+        signal.field?.encoding === "ascii" ? "utf-8" : signal.field?.encoding,
+      )
+        .decode(data)
+        .replace(/\0/g, "␀"),
+  };
+  try {
+    return readers[signal.kind]
+      ? String(readers[signal.kind]())
+      : Array.from(data, (b) => b.toString(16).padStart(2, "0")).join(" ");
+  } catch {
+    return "无法解码";
+  }
+}
+
+export function validateProjects(value: unknown): asserts value is Project[] {
+  if (!Array.isArray(value) || value.length > 100)
+    throw new Error("项目列表格式无效（最多 100 个）。");
+  const ids = new Set<string>();
+  const object = (v: unknown): v is Record<string, unknown> =>
+    typeof v === "object" && v !== null && !Array.isArray(v);
+  for (const p of value) {
+    if (
+      !object(p) ||
+      !["id", "name", "description", "templateId"].every(
+        (k) => typeof p[k] === "string",
+      ) ||
+      ids.has(p.id as string) ||
+      !Array.isArray(p.connectionIds) ||
+      p.connectionIds.length > 100 ||
+      !p.connectionIds.every((c) => typeof c === "string") ||
+      new Set(p.connectionIds).size !== p.connectionIds.length ||
+      !Array.isArray(p.cases) ||
+      p.cases.length > 1000
+    )
+      throw new Error("项目配置无效或 ID 重复。");
+    ids.add(p.id as string);
+    if (p.configured !== undefined && typeof p.configured !== "boolean")
+      throw new Error("项目配置完成标记无效。");
+    if (
+      p.trainNumbers !== undefined &&
+      (!Array.isArray(p.trainNumbers) ||
+        p.trainNumbers.length > 1000 ||
+        !p.trainNumbers.every(
+          (n) => typeof n === "string" && /^\d{1,4}$/.test(n),
+        ))
+    )
+      throw new Error("项目列车清单无效。");
+    const cases = new Set<string>();
+    for (const c of p.cases) {
+      if (
+        c &&
+        typeof c === "object" &&
+        "jsonText" in c &&
+        c.jsonText !== undefined
+      ) {
+        if (typeof c.jsonText !== "string")
+          throw new Error("JSON 消息配置无效。");
+        validateJsonMessage(c.jsonText);
+      }
+      if (
+        !object(c) ||
+        !["id", "name", "connectionId"].every(
+          (k) => typeof c[k] === "string",
+        ) ||
+        cases.has(c.id as string) ||
+        !Number.isSafeInteger(c.intervalMs) ||
+        Number(c.intervalMs) < 10 ||
+        Number(c.intervalMs) > 86400000 ||
+        !Number.isSafeInteger(c.count) ||
+        Number(c.count) < 0 ||
+        !object(c.signals) ||
+        Object.keys(c.signals).length > 30000 ||
+        !Object.values(c.signals).every((v) => typeof v === "string")
+      )
+        throw new Error("用例配置无效。");
+      if (
+        c.trainNumber !== undefined &&
+        (typeof c.trainNumber !== "string" ||
+          (c.trainNumber !== "" && !/^\d{1,4}$/.test(c.trainNumber)))
+      )
+        throw new Error("用例列车编号无效。");
+      validateCaseVariables(c.variables);
+      if (c.generators !== undefined) {
+        if (!object(c.generators) || Object.keys(c.generators).length > 128)
+          throw new Error("用例动态信号配置无效。");
+        for (const [key, rule] of Object.entries(c.generators)) {
+          if (!Object.hasOwn(c.signals, key))
+            throw new Error("动态信号不在已选信号中。");
+          validateGenerator(rule);
+        }
+      }
+      if (
+        c.generatorOffsetMinutes !== undefined &&
+        (!Number.isInteger(c.generatorOffsetMinutes) ||
+          Math.abs(Number(c.generatorOffsetMinutes)) > 1439)
+      )
+        throw new Error("函数时区配置无效。");
+      cases.add(c.id as string);
+      if (
+        c.connectionIds !== undefined &&
+        (!Array.isArray(c.connectionIds) ||
+          !c.connectionIds.length ||
+          c.connectionIds.length > 100 ||
+          !c.connectionIds.every((id) => typeof id === "string") ||
+          new Set(c.connectionIds).size !== c.connectionIds.length ||
+          c.connectionIds[0] !== c.connectionId)
+      )
+        throw new Error("用例发送地址列表无效。");
+    }
+  }
+}

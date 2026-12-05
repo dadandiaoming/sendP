@@ -1,0 +1,49 @@
+/* Navigation animates live surfaces only; input remains available. */
+.page-scene,
+.project-picker {
+  view-transition-name: none;
+}
+.project-picker .project-card,
+.app-shell .area-menu {
+  animation: none;
+}
+.app-shell .area-menu {
+  position: relative;
+  isolation: isolate;
+}
+.app-shell .nav-item {
+  position: relative;
+  z-index: 1;
+  transition:
+    color 160ms,
+    transform 100ms;
+}
+.nav-active-cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 2;
+  opacity: 0;
+  pointer-events: none;
+  transform-origin: 0 0;
+  border-radius: 4px;
+  background: var(--nav-track-done);
+  box-shadow: 0 2px 7px var(--nav-shadow);
+}
+.app-shell .nav-item:active,
+.area-switch > button:active {
+  transform: scale(0.975);
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-shell .nav-item:active,
+  .area-switch > button:active,
+  .project-picker .project-card:hover,
+  .project-picker .project-card:active {
+    transform: none !important;
+  }
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,243 @@
+import ThemeControl from "./ThemeControl";
+import ProjectDeleteButton from "./ProjectDeleteButton";
+import { projectTemplateOptions } from "./projectWorkflow";
+import { useEffect, useState } from "react";
+import {
+  ArrowRight,
+  Braces,
+  FolderOpen,
+  Network,
+  Plus,
+  Search,
+  Settings2,
+  Zap,
+} from "lucide-react";
+import type { CSSProperties } from "react";
+import type { Workspace } from "./types";
+import type { Project } from "./projectModel";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Badge } from "@/components/ui/badge";
+
+export default function ProjectPicker({
+  ws,
+  onSelect,
+  onCreate,
+  onImport,
+  onDelete,
+  isDeleteLocked,
+  error,
+  status = "",
+}: {
+  ws: Workspace;
+  onSelect: (p: Project) => void;
+  onCreate: (name: string, templateId: string) => void;
+  onImport: () => void;
+  onDelete: (project: Project) => void;
+  isDeleteLocked: (project: Project) => boolean;
+  error: string;
+  status?: string;
+}) {
+  const [query, setQuery] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState("");
+  const sources = projectTemplateOptions(ws);
+  const [source, setSource] = useState(sources[0].id);
+  useEffect(() => {
+    const available = projectTemplateOptions(ws);
+    if (!available.some((t) => t.id === source)) setSource(available[0].id);
+  }, [ws, source]);
+  const projects = (ws.projects ?? []).filter((p) =>
+    p.name.toLowerCase().includes(query.toLowerCase()),
+  );
+  return (
+    <main className="project-picker">
+      <header className="picker-brand">
+        <span className="brand-mark">
+          <Zap size={22} fill="currentColor" />
+        </span>
+        <strong>
+          SendP<small>协议构造与信号联调</small>
+        </strong>
+        <span>本地工作空间</span>
+        <ThemeControl />
+      </header>
+      <section className="picker-intro">
+        <div>
+          <h1>选择你的联调项目</h1>
+          <p>
+            将通信地址、动态报文和发送用例放在一起。先完成项目配置，再进入发送控制台。
+          </p>
+        </div>
+        <div className="row">
+          <Button variant="outline" onClick={onImport}>
+            <FolderOpen size={15} />
+            导入工作区
+          </Button>
+          <Button onClick={() => setCreating(true)}>
+            <Plus size={16} />
+            创建项目
+          </Button>
+        </div>
+      </section>
+      {error && (
+        <div className="console-error" role="alert">
+          {error}
+        </div>
+      )}
+      {status && (
+        <p role="status" className="mb-4 text-sm text-muted-foreground">
+          {status}
+        </p>
+      )}
+      {creating && (
+        <form
+          className="panel project-create-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            onCreate(name, source);
+          }}
+        >
+          <div>
+            <h2>创建一个项目</h2>
+            <p>选择报文配置方式，创建后在项目内独立配置。</p>
+          </div>
+          <label>
+            项目名称
+            <Input
+              autoFocus
+              required
+              maxLength={120}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="例如：PMA8T 车辆联调"
+            />
+          </label>
+          <label>
+            模板模式
+            <Select value={source} onValueChange={setSource}>
+              <SelectTrigger className="w-full" aria-label="模板模式">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {sources.map((t) => (
+                  <SelectItem value={t.id} key={t.id}>
+                    {t.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <small className="help-text">
+              {sources.find((t) => t.id === source)?.description}
+            </small>
+          </label>
+          <div className="row">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setCreating(false)}
+            >
+              取消
+            </Button>
+            <Button type="submit">
+              创建并开始配置
+              <ArrowRight size={14} />
+            </Button>
+          </div>
+        </form>
+      )}
+      <div className="picker-list-heading">
+        <h2 tabIndex={-1}>
+          我的项目 <span>{ws.projects?.length ?? 0}</span>
+        </h2>
+        <label className="picker-search">
+          <Search size={16} aria-hidden="true" />
+          <Input
+            type="search"
+            className="pl-9!"
+            aria-label="搜索项目"
+            placeholder="搜索项目"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
+      </div>
+      <div className="project-card-grid">
+        {projects.map((p, index) => (
+          <article className="project-card-wrap" key={p.id}>
+            <button
+              className="project-card"
+              style={{ "--card-order": Math.min(index, 5) } as CSSProperties}
+              onClick={() => onSelect(p)}
+            >
+              <div className="project-card-top">
+                <span className="project-card-icon">
+                  <FolderOpen size={23} />
+                </span>
+              </div>
+              <h3>{p.name || "未命名项目"}</h3>
+              <p>
+                {p.description ||
+                  "配置通信地址与报文结构，建立可复用的信号发送用例。"}
+              </p>
+              <div className="project-card-stats">
+                <span>
+                  <Network size={14} />
+                  {p.connectionIds.length} 个地址
+                </span>
+                <span>
+                  <Braces size={14} />
+                  {p.cases.length} 个用例
+                </span>
+              </div>
+              <footer>
+                <span>{p.configured ? "打开项目" : "继续配置"}</span>
+                <ArrowRight size={17} />
+              </footer>
+            </button>
+            <div className="project-card-actions">
+              <Badge variant={p.configured ? "default" : "secondary"}>
+                {p.configured ? "可进入控制台" : "待完成配置"}
+              </Badge>
+              <ProjectDeleteButton
+                project={p}
+                onDelete={onDelete}
+                disabled={isDeleteLocked(p)}
+                compact
+              />
+            </div>
+          </article>
+        ))}
+      </div>
+      {!projects.length && (
+        <section className="picker-empty panel">
+          <Settings2 size={32} />
+          <h2>{query ? "没有找到匹配项目" : "还没有联调项目"}</h2>
+          <p>
+            {query
+              ? "调整搜索词，或者创建一个新项目。"
+              : "创建项目后，依次配置通信地址与动态报文，即可开始发送信号。"}
+          </p>
+          <Button onClick={() => setCreating(true)}>
+            <Plus size={15} />
+            创建项目
+          </Button>
+        </section>
+      )}
+      <footer className="picker-footer">
+        <span>
+          <i className="status-dot live" />
+          配置保存在本机
+        </span>
+        <span>Rust + Tauri 2 · TCP / UDP / WebSocket</span>
+      </footer>
+    </main>
+  );
+}

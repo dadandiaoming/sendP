@@ -1,0 +1,128 @@
+import { describe, expect, it } from "vitest";
+import { renderToString } from "react-dom/server";
+import App from "./App";
+import ProjectPicker from "./ProjectPicker";
+import ProjectSettings from "./ProjectSettings";
+import ProjectConsole from "./ProjectConsole";
+import { initialWorkspace } from "./types";
+import { newCase } from "./projectModel";
+import { createProjectWorkspace, BLANK_TEMPLATE_ID } from "./projectWorkflow";
+
+const noop = () => {};
+function fixture() {
+  const ws = initialWorkspace();
+  const result = createProjectWorkspace(ws, "车辆联调", BLANK_TEMPLATE_ID);
+  result.project.connectionIds = [ws.connections[0].id];
+  result.project.cases = [newCase(result.project)];
+  return result;
+}
+describe("project entry and two-area page rendering", () => {
+  it("starts at project selection without silently creating a project", () => {
+    const html = renderToString(<App />);
+    expect(html).toContain("选择你的联调项目");
+    expect(html).toContain("还没有联调项目");
+    expect(html).toContain(
+      'class="app-shell configuration-shell" data-sidebar="expanded" hidden=""',
+    );
+  });
+  it("renders project entry, address editor and readiness as separate configuration screens", () => {
+    const { workspace: ws, project } = fixture();
+    const picker = renderToString(
+      <ProjectPicker
+        ws={ws}
+        onSelect={noop}
+        onCreate={noop}
+        onImport={noop}
+        onDelete={noop}
+        isDeleteLocked={() => false}
+        error=""
+      />,
+    );
+    expect(picker).toContain("车辆联调");
+    expect(picker).toContain("待完成配置");
+    for (const page of ["project", "connections", "review"] as const) {
+      const html = renderToString(
+        <ProjectSettings
+          ws={ws}
+          project={project}
+          page={page}
+          setWs={noop}
+          lockedIds={new Set()}
+          onPacket={noop}
+          onAddresses={noop}
+          onReview={noop}
+          onEnter={noop}
+          busy={false}
+          error=""
+          onDelete={noop}
+          deleteLocked={false}
+        />,
+      );
+      expect(html).toContain(
+        page === "project"
+          ? "项目资料"
+          : page === "connections"
+            ? 'aria-label="通信协议"'
+            : "保存配置，进入控制台",
+      );
+      if (page === "connections") {
+        expect(html).toContain('aria-label="发送封装"');
+        expect(html).toContain("原始字节");
+      }
+      expect(html).not.toContain("NaN");
+    }
+  });
+  it("shows only the current project and distinct sending menu contents", () => {
+    const { workspace: ws, project } = fixture();
+    const other = createProjectWorkspace(ws, "另一个项目", BLANK_TEMPLATE_ID);
+    other.project.cases = [
+      { ...newCase(other.project), name: "其他项目的私有用例" },
+    ];
+    for (const view of ["overview", "cases", "values", "events"] as const) {
+      const html = renderToString(
+        <ProjectConsole
+          ws={other.workspace}
+          setWs={noop}
+          projectId={project.id}
+          view={view}
+          runtime={{
+            runs: {},
+            ready: false,
+            now: Date.now(),
+            start: async () => {},
+            stop: async () => {},
+          }}
+          editConnection={noop}
+          editTemplate={noop}
+          exportWorkspace={noop}
+          onViewChange={noop}
+        />,
+      );
+      expect(html).not.toContain("其他项目的私有用例");
+      expect(html).not.toContain("所有项目");
+      expect(html).not.toContain("NaN");
+      if (view === "overview") {
+        expect(html).toContain('aria-label="项目数据看板"');
+        expect(html).toContain("用例状态分布，共 1 个用例");
+        expect(html).toContain("尚无发送记录");
+        expect(html).toContain("等待实际采样");
+        expect(html).toContain("实际信号与曲线");
+        expect(html.indexOf("实际信号与曲线")).toBeLessThan(
+          html.indexOf("用例运行状态"),
+        );
+        expect(html).toContain("启动用例");
+        expect(html).not.toContain("启动当前用例");
+        expect(html).toContain("启停操作作用于此用例的全部发送地址");
+        expect(html).toContain('class="console-diagnostics"');
+        expect(html).not.toContain('class="console-diagnostics" open');
+        expect(html).not.toContain("先选择一个发送用例");
+      }
+      if (view === "cases") {
+        expect(html).toContain("新建用例");
+        expect(html).not.toContain("用例状态分布");
+      }
+      if (view === "values") expect(html).toContain("信号值对照");
+      if (view === "events") expect(html).toContain("最近运行事件");
+    }
+  });
+});

@@ -1,0 +1,546 @@
+/* Restrained, task-first chrome for the packet and signal workflow. */
+:root {
+  font-variant-numeric: tabular-nums;
+}
+::selection {
+  background: var(--byte-highlight);
+  color: var(--ink);
+}
+input,
+textarea {
+  caret-color: var(--accent);
+}
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+* {
+  scrollbar-color: var(--tone-14) var(--panel);
+  scrollbar-width: thin;
+}
+.workspace-topbar {
+  min-height: 64px;
+  padding: 8px 24px;
+  gap: 20px;
+}
+.workspace-identity {
+  font-size: 17px;
+  letter-spacing: -0.3px;
+}
+.workspace-navigation {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.app-shell {
+  grid-template-columns: 224px minmax(0, 1fr);
+  transition: grid-template-columns 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.app-shell[data-sidebar="collapsed"] {
+  grid-template-columns: 0px minmax(0, 1fr);
+}
+.workspace-identity > svg {
+  width: 22px;
+  height: 22px;
+}
+.workspace-identity small {
+  padding-left: 16px;
+  border-left: 1px solid var(--border);
+  font-size: 12px;
+}
+.workspace-topbar .area-switch {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  gap: 16px;
+  border-radius: 0;
+  width: 320px;
+}
+.workspace-topbar .area-switch > button {
+  min-height: 46px;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  font-size: 13px;
+}
+.workspace-topbar .area-switch > button.active {
+  background: transparent;
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  box-shadow: none;
+}
+.app-shell .sidebar {
+  top: 64px;
+  height: calc(100dvh - 64px);
+  padding: 20px 12px 16px;
+  transform: translateX(0);
+  opacity: 1;
+  visibility: visible;
+  transition:
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease-out,
+    visibility 0s;
+}
+.app-shell[data-sidebar="collapsed"] .sidebar {
+  transform: translateX(-100%);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition-delay: 0s, 0s, 260ms;
+}
+/* Radix Select injects overflow:hidden on body while open. That makes body a
+   scroll container and breaks the sticky project rail on long case pages. */
+html body[data-scroll-locked] {
+  overflow: clip !important;
+}
+.app-shell .project-switch {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) 14px;
+  align-items: center;
+  column-gap: 10px;
+  flex: 0 0 auto;
+  min-height: 64px;
+  padding: 12px;
+  margin: 0 0 16px;
+  border-radius: 8px;
+}
+.project-switch strong {
+  font-size: 13px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.project-switch small {
+  font-size: 11px;
+  line-height: 16px;
+  margin-top: 4px;
+}
+.app-shell .rail-heading {
+  padding: 16px 12px 10px;
+  font-size: 11px;
+  letter-spacing: 0;
+}
+.app-shell .area-menu {
+  gap: 4px;
+}
+.app-shell .nav-item {
+  border-radius: 6px;
+  min-height: 42px;
+  font-size: 13px;
+  padding: 10px 13px;
+}
+.app-shell .nav-item.active {
+  box-shadow: none;
+  font-weight: 600;
+}
+.nav-active-cursor {
+  box-shadow: none;
+  width: 3px;
+}
+.app-shell .sidebar-bottom {
+  padding-top: 16px;
+}
+.app-shell .sidebar-bottom > button {
+  font-size: 12px;
+  min-height: 34px;
+}
+.setup-progress,
+.rail-live-summary {
+  margin: 24px 12px 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--nav-divider);
+}
+.setup-progress p,
+.rail-live-summary p {
+  font-size: 11px;
+}
+.main .topbar {
+  height: 48px;
+  font-size: 12px;
+}
+.local-badge {
+  font-size: 11px;
+}
+.page-heading {
+  padding: 24px 0 20px;
+  gap: 16px;
+}
+.page-heading h1 {
+  font-size: 23px;
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -0.4px;
+}
+.page-heading h1[tabindex="-1"]:focus {
+  /* Route changes focus the heading for reading context, not as a control. */
+  outline: none;
+}
+.page-heading p {
+  font-size: 12px;
+  line-height: 1.8;
+  max-width: 75ch;
+  margin-top: 8px;
+}
+.panel,
+.project-card {
+  border-radius: 12px;
+  box-shadow: none;
+}
+.panel-heading {
+  background: var(--panel);
+  padding: 13px 16px;
+  min-height: 48px;
+}
+.panel-heading h2 {
+  font-size: 13px;
+  font-weight: 600;
+}
+.panel-heading > div > svg {
+  color: var(--muted);
+}
+button {
+  font-weight: 500;
+}
+button.primary {
+  font-weight: 600;
+}
+button:active:not(:disabled) {
+  translate: 0 1px;
+}
+button:focus-visible,
+a:focus-visible,
+summary:focus-visible {
+  outline-color: var(--accent);
+}
+.form-label > span {
+  font-size: 11px;
+  color: var(--muted);
+}
+.field-table {
+  font-size: 12px;
+}
+.field-table th {
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--muted);
+  background: var(--panel);
+}
+.field-table td {
+  height: 40px;
+}
+.field-name {
+  font-size: 12px;
+}
+.type-tag {
+  font-size: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--muted);
+  border-radius: 4px;
+}
+.value-cell,
+.mono,
+.hex-grid {
+  font-family: var(--mono);
+}
+.preview,
+.case-frame pre {
+  background: var(--preview);
+}
+.preview-heading,
+.preview-heading b {
+  font-size: 11px;
+}
+.preview-footer {
+  font-size: 11px;
+}
+.pma8t-table {
+  font-size: 11px;
+}
+.pma8t-table th {
+  font-weight: 550;
+}
+.pma8t-table small {
+  font-size: 10px;
+  color: var(--muted);
+}
+.pma8t-table .signal-changed {
+  background: var(--warning-soft);
+}
+.pma8t-edit-form,
+.inspector .panel-heading {
+  background: var(--panel);
+}
+.console-metrics {
+  border-radius: 12px;
+}
+.console-metrics strong {
+  font-size: 26px;
+  letter-spacing: -0.4px;
+}
+.console-metrics em {
+  line-height: 1.6;
+}
+.console-context {
+  background: var(--panel);
+  border-radius: 6px;
+}
+.console-view-overview .console-cases {
+  scroll-margin-top: 80px;
+}
+.console-diagnostics {
+  margin: 20px 0;
+  border-top: 1px solid var(--border);
+}
+.console-diagnostics > summary {
+  cursor: pointer;
+  padding: 16px 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.console-diagnostics > summary span {
+  display: inline-block;
+  margin-left: 12px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.console-diagnostics-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 12px;
+}
+.console-view-overview .console-context {
+  background: transparent;
+  padding-left: 0;
+}
+.console-view-overview .case-signal-charts {
+  margin-bottom: 24px;
+}
+.console-view-overview .signal-charts-heading h2 {
+  font-size: 16px;
+}
+.console-table th {
+  font-size: 11px;
+  font-weight: 550;
+}
+.console-table td {
+  font-size: 12px;
+}
+.case-status {
+  border-radius: 4px;
+}
+.trace-source-badge {
+  border: 1px solid var(--byte-border);
+}
+.setup-badge {
+  border-radius: 4px;
+  font-weight: 500;
+}
+.setup-intro-icon {
+  border-radius: 8px;
+}
+.setup-intro {
+  background: var(--bg);
+}
+.project-picker {
+  max-width: 1200px;
+}
+.picker-intro {
+  padding: 36px 0 28px;
+}
+.picker-intro h1 {
+  font-size: 28px;
+  letter-spacing: -0.6px;
+}
+.picker-brand > strong {
+  font-size: 21px;
+}
+.brand-mark {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+}
+.project-card-icon {
+  background: var(--panel);
+  color: var(--accent);
+  border-radius: 8px;
+}
+.project-card-wrap {
+  position: relative;
+  min-width: 0;
+  display: grid;
+}
+.packet-layout-error {
+  padding: 12px 16px;
+  background: var(--error-bg);
+  border-bottom: 1px solid var(--border);
+  line-height: 1.7;
+}
+.packet-layout-error strong {
+  display: block;
+  font-size: 13px;
+}
+.packet-layout-error p {
+  margin: 6px 0;
+}
+.json-message-editor {
+  padding-bottom: 16px;
+}
+.case-variables {
+  margin: 16px 0;
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+  min-width: 0;
+}
+.case-variable-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.case-variable-heading h3 {
+  font-size: 14px;
+}
+.case-variable-row {
+  display: grid;
+  grid-template-columns: minmax(100px, 1fr) minmax(0, 3fr);
+  align-items: start;
+  gap: 12px;
+  margin-top: 12px;
+}
+.case-variable-toggle {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding-top: 8px;
+  overflow-wrap: anywhere;
+}
+.case-variable-row textarea {
+  width: 100%;
+  min-height: 56px;
+  font-family: var(--mono);
+  resize: vertical;
+}
+.case-variable-row small {
+  display: block;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  margin-top: 4px;
+}
+.json-message-editor label {
+  display: grid;
+  gap: 8px;
+}
+.json-message-editor textarea {
+  width: 100%;
+  min-height: 220px;
+  font-family: var(--mono);
+  line-height: 1.6;
+  resize: vertical;
+}
+.json-message-editor .row {
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+.json-message-log {
+  min-width: 0;
+}
+.json-message-log ol {
+  margin: 0;
+  padding: 0 16px;
+  list-style: none;
+}
+.json-message-log li {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+.json-message-log li:last-child {
+  border-bottom: 0;
+}
+.json-message-log li > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+}
+.json-message-log time {
+  color: var(--muted);
+}
+.json-message-log pre {
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.project-card-actions {
+  position: absolute;
+  top: 23px;
+  right: 22px;
+  min-height: 47px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.project-card-wrap .project-delete {
+  color: var(--muted);
+}
+.project-card-wrap .project-delete:hover {
+  color: var(--danger);
+  background: var(--error-bg);
+}
+.project-card h3 {
+  font-size: 16px;
+}
+.project-card footer {
+  font-weight: 550;
+}
+@media (hover: hover) and (pointer: fine) {
+  .project-picker .project-card:hover {
+    transform: translateY(-2px);
+    background: var(--bg);
+    border-color: var(--accent);
+  }
+}
+@media (max-width: 1100px) {
+  .workspace-topbar {
+    padding-inline: 18px;
+  }
+}
+@media (max-width: 640px) {
+  .app-shell[data-sidebar="collapsed"] .sidebar {
+    display: none;
+  }
+  .workspace-topbar {
+    min-height: 64px;
+  }
+  .workspace-topbar .area-switch {
+    width: 100%;
+  }
+  .app-shell .sidebar {
+    top: 0;
+    height: auto;
+    padding: 14px 18px;
+  }
+  .page-heading h1 {
+    font-size: 22px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-shell,
+  .app-shell .sidebar,
+  .app-shell[data-sidebar="collapsed"] .sidebar {
+    transition: none;
+  }
+  .project-picker .project-card:hover {
+    transform: none;
+  }
+  button:active:not(:disabled) {
+    translate: none;
+  }
+}

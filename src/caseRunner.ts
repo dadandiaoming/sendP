@@ -1,0 +1,309 @@
+import type {
+  Connection,
+  NetworkEvent,
+  Packet,
+  Payload,
+  Template,
+} from "./types";
+import { buildCasePayload, caseKey } from "./projectModel";
+import type { CaseSignal, SendCase } from "./projectModel";
+import { recordTraffic } from "./workbenchChartData";
+import type { TrafficHistory } from "./workbenchChartData";
+import { newSignalHistory, SignalTracePool } from "./signalTrace";
+import type { SignalHistory } from "./signalTrace";
+
+export type CaseStatus =
+  | "starting"
+  | "waiting"
+  | "running"
+  | "stopping"
+  | "completed"
+  | "stopped"
+  | "failed";
+export const caseStatusNames: Record<CaseStatus | "idle", string> = {
+  idle: "未运行",
+  starting: "连接中",
+  waiting: "等待客户端",
+  running: "运行中",
+  stopping: "停止中",
+  completed: "已完成",
+  stopped: "已停止",
+  failed: "失败",
+};
+export const isCaseActive = (run?: Pick<CaseRun, "status">) =>
+  !!run && ["starting", "waiting", "running", "stopping"].includes(run.status);
+const canSend = (run: CaseRun) =>
+  isCaseActive(run) && run.status !== "stopping";
+const signalIndexes = new WeakMap<CaseSignal[], Map<string, CaseSignal>>();
+function signalIndex(definitions: CaseSignal[]) {
+  let index = signalIndexes.get(definitions);
+  if (!index) {
+    index = new Map(definitions.map((s) => [s.key, s]));
+    signalIndexes.set(definitions, index);
+  }
+  return index;
+}
+export type CaseRun = {
+  targets?: CaseRun[];
+  id: string;
+  key: string;
+  connection: Connection;
+  item: SendCase;
+  template: Template;
+  definitions: CaseSignal[];
+  signalIndex: Map<string, CaseSignal>;
+  packet?: Packet;
+  status: CaseStatus;
+  startedAt: number;
+  endedAt?: number;
+  tx: number;
+  rx: number;
+  txBytes: number;
+  rxBytes: number;
+  errors: number;
+  lastBytes: number[];
+  messages?: { kind: string; timestamp: number; text: string }[];
+  payload?: Payload;
+  lastTxAt?: number;
+  message: string;
+  events: Pick<NetworkEvent, "timestamp" | "kind" | "message" | "peer">[];
+  traffic: TrafficHistory;
+  signalHistory: SignalHistory;
+};
+
+// Every run has a fresh session ID; late events cannot mutate its replacement.
+export type CaseInvoke = <T = unknown>(
+  command: string,
+  args?: Record<string, unknown>,
+) => Promise<T>;
+export class CaseRunner {
+  private signalTraces = new SignalTracePool();
+  readonly runs: Record<string, CaseRun> = {};
+  private pending = new Map<string, () => Promise<void>>();
+  ready = false;
+  active = true;
+  constructor(
+    private invoke: CaseInvoke,
+    private touch: () => void = () => {},
+  ) {}
+  private close(run: CaseRun) {
+    return this.invoke("close_connection", { id: run.id }).catch((error) => {
+      run.message = `关闭连接失败：${String(error)}`;
+      this.touch();
+    });
+  }
+  receive(event: NetworkEvent) {
+    const run = Object.values(this.runs).find(
+      (r) => r.id === event.connectionId,
+    );
+    if (!run) return;
+    if (event.kind !== "tx" && event.kind !== "rx")
+      run.events = [
+        ...run.events.slice(-99),
+        {
+          timestamp: event.timestamp,
+          kind: event.kind,
+          message: event.message,
+          peer: event.peer,
+        },
+      ];
+    if (event.kind === "tx" || event.kind === "rx") {
+      if (run.item.jsonText !== undefined) {
+        const text = new TextDecoder().decode(
+          new Uint8Array(event.bytes.slice(0, 65536)),
+        );
+        run.messages = [
+          ...(run.messages ?? []).slice(-19),
+          {
+            kind: event.kind,
+            timestamp: event.timestamp,
+            text:
+              text +
+              (event.bytes.length > 65536 ? "\n（仅展示前 64 KiB）" : ""),
+          },
+        ];
+      }
+      run.tx = Math.max(run.tx, event.tx);
+      run.rx = Math.max(run.rx, event.rx);
+      run.txBytes = Math.max(run.txBytes, event.txBytes);
+      run.rxBytes = Math.max(run.rxBytes, event.rxBytes);
+      recordTraffic(run.traffic, event);
+      if (
+        event.kind === "tx" &&
+        (event.spans || run.item.jsonText !== undefined) &&
+        event.timestamp >= (run.lastTxAt ?? 0)
+      ) {
+        const packetBytes = event.packetBytes ?? event.bytes;
+        run.lastBytes = packetBytes;
+        run.lastTxAt = event.timestamp;
+        run.packet = { bytes: packetBytes, hex: "", spans: event.spans ?? [] };
+        this.signalTraces.record(run.signalHistory, {
+          ...event,
+          bytes: packetBytes,
+        });
+      }
+    }
+    if (isCaseActive(run)) {
+      if (
+        event.kind === "listening" &&
+        run.connection.protocol === "tcp-server"
+      ) {
+        run.status = "waiting";
+        run.message = "已监听，客户端接入后开始发送。";
+      }
+      if (event.kind === "connected" || event.kind === "peer-open") {
+        const launch = this.pending.get(run.id);
+        this.pending.delete(run.id);
+        if (launch) void launch();
+      }
+      if (event.kind === "job-start" && run.status !== "stopping") {
+        run.status = "running";
+        run.message = event.message || "发送任务已启动。";
+      }
+      if (event.kind === "reconnecting") run.message = "连接中断，正在重连。";
+      if (event.kind === "waiting-reply") run.message = event.message;
+      if (event.kind === "error") {
+        run.errors++;
+        run.message = event.message;
+        if (!(
+          run.connection.reconnect &&
+          run.status === "starting" &&
+          this.pending.has(run.id)
+        )) {
+          run.status = "failed";
+          run.endedAt = Date.now();
+          this.pending.delete(run.id);
+          void this.close(run);
+        }
+      }
+      if (event.kind === "job-stop") {
+        run.status = run.status === "stopping" ? "stopped" : "completed";
+        run.message = event.message;
+        run.endedAt = Date.now();
+        void this.close(run);
+      }
+      if (event.kind === "closed" && run.status !== "stopping") {
+        run.status = "failed";
+        run.message ||= "连接已关闭。";
+        run.endedAt = Date.now();
+        this.pending.delete(run.id);
+      }
+    }
+    this.touch();
+  }
+  async start(
+    projectId: string,
+    item: SendCase,
+    template: Template,
+    connection: Connection,
+    definitions: CaseSignal[],
+  ) {
+    if (!this.ready) throw new Error("请在桌面端等待网络引擎就绪。");
+    const key = caseKey(projectId, item.id);
+    if (isCaseActive(this.runs[key])) return;
+    const payload = buildCasePayload(template, item, definitions);
+    if (connection.protocol === "websocket" && payload.mode !== "json")
+      throw new Error("WebSocket 用例请选择 JSON 消息模式。");
+    if (this.runs[key]) this.signalTraces.clear(this.runs[key].signalHistory);
+    const run: CaseRun = {
+      id: `case/${key}/${crypto.randomUUID()}`,
+      key,
+      connection: structuredClone(connection),
+      item: structuredClone(item),
+      template: structuredClone(template),
+      definitions:
+        item.jsonText !== undefined
+          ? []
+          : definitions.filter((s) => Object.hasOwn(item.signals, s.key)),
+      signalIndex: signalIndex(item.jsonText !== undefined ? [] : definitions),
+      status: "starting",
+      startedAt: Date.now(),
+      tx: 0,
+      rx: 0,
+      txBytes: 0,
+      rxBytes: 0,
+      errors: 0,
+      lastBytes: [],
+      payload: structuredClone(payload),
+      message: "正在校验报文并建立连接。",
+      events: [],
+      traffic: [],
+      signalHistory: newSignalHistory(),
+    };
+    this.runs[key] = run;
+    this.touch();
+    const fail = (error: unknown) => {
+      if (!isCaseActive(run) || run.status === "stopping") return;
+      run.status = "failed";
+      run.message = String(error);
+      run.errors++;
+      run.endedAt = Date.now();
+      this.pending.delete(run.id);
+      this.touch();
+      void this.close(run);
+    };
+    try {
+      run.packet =
+        payload.mode === "json"
+          ? {
+              bytes: Array.from(new TextEncoder().encode(payload.value)),
+              hex: "",
+              spans: [],
+            }
+          : await this.invoke<Packet>("build_packet", {
+              request: payload.packet,
+              suffix: "",
+            });
+      if (!isCaseActive(run) || run.status === "stopping" || !this.active)
+        return;
+      this.pending.set(run.id, async () => {
+        if (!isCaseActive(run) || run.status === "stopping") return;
+        try {
+          await this.invoke("start_job", {
+            request: {
+              id: run.id,
+              peer: "",
+              payload,
+              count: run.item.count,
+              intervalMs: run.item.intervalMs,
+              frames: [],
+            },
+          });
+          if (!canSend(run)) await this.close(run);
+        } catch (error) {
+          fail(error);
+        }
+      });
+      await this.invoke("open_connection", {
+        config: { ...run.connection, id: run.id },
+      });
+      if (!canSend(run)) await this.close(run);
+    } catch (error) {
+      fail(error);
+    }
+  }
+  async stop(key: string) {
+    const run = this.runs[key];
+    if (!isCaseActive(run) || !run) return;
+    this.pending.delete(run.id);
+    run.status = "stopping";
+    this.touch();
+    try {
+      await this.invoke("close_connection", { id: run.id });
+      run.status = "stopped";
+      run.message = "用户停止发送。";
+      run.endedAt = Date.now();
+    } catch (error) {
+      run.status = "failed";
+      run.message = String(error);
+    }
+    this.touch();
+  }
+  dispose() {
+    this.ready = false;
+    this.active = false;
+    this.pending.clear();
+    for (const key of Object.keys(this.runs))
+      if (isCaseActive(this.runs[key])) void this.stop(key);
+  }
+}

@@ -1,0 +1,89 @@
+mod framing;
+mod generator;
+mod network;
+mod packet;
+mod point_import;
+use std::sync::Arc;
+use tauri_plugin_dialog::DialogExt;
+#[tauri::command]
+async fn export_document(
+    app: tauri::AppHandle,
+    name: String,
+    content: String,
+) -> Result<Option<String>, String> {
+    if content.len() > 128 * 1024 * 1024 {
+        return Err("导出文件超过 128 MiB".into());
+    }
+    save_file(app, name, "JSON", "json", content.into_bytes()).await
+}
+
+#[tauri::command]
+async fn export_packet(app: tauri::AppHandle, bytes: Vec<u8>) -> Result<Option<String>, String> {
+    if bytes.is_empty() || bytes.len() > packet::MAX_PACKET {
+        return Err("导出报文须为 1 字节至 1 MiB".into());
+    }
+    save_file(app, "sendp-packet.bin".into(), "二进制", "bin", bytes).await
+}
+
+async fn save_file(
+    app: tauri::AppHandle,
+    name: String,
+    filter: &'static str,
+    extension: &'static str,
+    content: Vec<u8>,
+) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = app
+            .dialog()
+            .file()
+            .set_file_name(&name)
+            .add_filter(filter, &[extension])
+            .blocking_save_file();
+        match path {
+            Some(path) => {
+                let p = path.into_path().map_err(|e| e.to_string())?;
+                std::fs::write(&p, content).map_err(|e| e.to_string())?;
+                Ok(Some(p.to_string_lossy().into_owned()))
+            }
+            None => Ok(None),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn build_packet(
+    request: packet::BuildRequest,
+    suffix: Option<String>,
+) -> Result<packet::Packet, String> {
+    packet::build_with_suffix(&request, suffix.as_deref().unwrap_or_default())
+}
+#[tauri::command]
+fn preview_field_lengths(request: packet::BuildRequest) -> Vec<packet::FieldLength> {
+    packet::field_lengths(&request)
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(Arc::new(network::Network::default()))
+        .invoke_handler(tauri::generate_handler![
+            point_import::inspect_signal_workbook,
+            point_import::import_signal_workbook,
+            export_document,
+            export_packet,
+            build_packet,
+            preview_field_lengths,
+            network::next_sequence,
+            network::preview_payload,
+            network::open_connection,
+            network::close_connection,
+            network::send_once,
+            network::start_job,
+            network::stop_job
+        ])
+        .run(tauri::generate_context!())
+        .expect("SendP failed to start");
+}

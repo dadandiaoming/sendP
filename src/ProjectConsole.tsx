@@ -1,0 +1,1904 @@
+import { usePointCatalog } from "./usePointCatalog";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import SignalGeneratorEditor from "./SignalGeneratorEditor";
+import { generatorLabel } from "./signalGenerators";
+import type { Packet } from "./types";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { Dispatch, SetStateAction } from "react";
+import {
+  Settings2,
+  Activity,
+  ArrowLeft,
+  Copy,
+  Download,
+  Play,
+  Plus,
+  Square,
+  Trash2,
+} from "lucide-react";
+import type { Workspace } from "./types";
+import {
+  actualSignalValue,
+  buildCasePayload,
+  caseKey,
+  caseSignals,
+  newCase,
+  caseConnectionIds,
+} from "./projectModel";
+import type { CaseSignal, Project, SendCase } from "./projectModel";
+import type { Pma8tSignal } from "./pma8tSignals";
+import { caseStatusNames, isCaseActive } from "./useCaseRuntime";
+import type { CaseRun, useCaseRuntime } from "./useCaseRuntime";
+import { TrafficRateChart } from "./WorkbenchCharts";
+import { trafficSamples } from "./workbenchChartData";
+import CaseSignalCharts from "./CaseSignalCharts";
+import CaseVariables from "./CaseVariables";
+import JsonMessageLog from "./JsonMessageLog";
+import { formatJsonMessage, validateJsonMessage } from "./jsonMessages";
+import { Textarea } from "@/components/ui/textarea";
+import ConsoleDashboard from "./ConsoleDashboard";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+
+type Props = {
+  ws: Workspace;
+  setWs: Dispatch<SetStateAction<Workspace>>;
+  runtime: ReturnType<typeof useCaseRuntime>;
+  editConnection: (id: string) => void;
+  editTemplate: (id: string) => void;
+  exportWorkspace: () => void;
+  projectId: string;
+  view: "overview" | "cases" | "values" | "events";
+  onViewChange: (view: "overview" | "cases" | "values" | "events") => void;
+};
+const stamp = (time?: number) =>
+  time ? new Date(time).toLocaleTimeString("zh-CN", { hour12: false }) : "—";
+const bytes = (n: number) =>
+  n >= 1048576
+    ? `${(n / 1048576).toFixed(1)} MiB`
+    : n >= 1024
+      ? `${(n / 1024).toFixed(1)} KiB`
+      : `${n} B`;
+const protocolNames: Record<string, string> = {
+  websocket: "WebSocket",
+  "tcp-client": "TCP 客户端",
+  "tcp-server": "TCP 服务端",
+  udp: "UDP",
+};
+const statusOf = (run?: CaseRun) => run?.status ?? "idle";
+
+export default function ProjectConsole({
+  ws,
+  setWs,
+  runtime,
+  editConnection,
+  editTemplate,
+  exportWorkspace,
+  projectId,
+  view,
+  onViewChange,
+}: Props) {
+  const projects = (ws.projects ?? []).filter((p) => p.id === projectId);
+  const scope = projectId;
+  const [targetId, setTargetId] = useState("");
+  const [detail, setDetail] = useState<{
+    projectId: string;
+    caseId: string;
+  } | null>(null);
+  const [jsonStatus, setJsonStatus] = useState("");
+  const [draft, setDraft] = useState<SendCase | null>(null);
+  const [generationPreview, setGenerationPreview] = useState<
+    { name: string; values: string[] }[]
+  >([]);
+  const [previewing, setPreviewing] = useState(false);
+  const previewEpoch = useRef(0);
+  useEffect(() => {
+    ++previewEpoch.current;
+    setGenerationPreview([]);
+  }, [draft]);
+  const projectTemplate = ws.templates.find(
+    (t) => t.id === projects[0]?.templateId,
+  );
+  const catalog = usePointCatalog(projectTemplate);
+  const metadata = catalog.signals;
+  const loadError = catalog.error;
+  const [error, setError] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [query, setQuery] = useState("");
+  const [checked, setChecked] = useState<string[]>([]);
+  const [chartCaseKey, setChartCaseKey] = useState<string | null>(null);
+  const [signalQuery, setSignalQuery] = useState("");
+  const [system, setSystem] = useState("");
+  const [selectedOnly, setSelectedOnly] = useState(false);
+  const [signalPage, setSignalPage] = useState(0);
+  const [comparePage, setComparePage] = useState(0);
+  const [casePage, setCasePage] = useState(0);
+  const [compareQuery, setCompareQuery] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<{
+    projectId: string;
+    caseId?: string;
+  } | null>(null);
+  const definitions = useMemo(
+    () =>
+      new Map(
+        projectTemplate
+          ? [
+              [
+                projectTemplate.id,
+                caseSignals(projectTemplate, metadata, catalog.table),
+              ],
+            ]
+          : [],
+      ),
+    [projectTemplate, metadata, catalog.table],
+  );
+  const rows = projects.flatMap((project) =>
+    project.cases.map((item) => ({
+      project,
+      item,
+      key: caseKey(project.id, item.id),
+      run: runtime.runs[caseKey(project.id, item.id)],
+    })),
+  );
+  const scoped = rows.filter((row) => !scope || row.project.id === scope);
+  const visible = scoped.filter(
+    (row) =>
+      (!statusFilter ||
+        (statusFilter === "active"
+          ? isCaseActive(row.run)
+          : statusOf(row.run) === statusFilter)) &&
+      `${row.project.name} ${row.item.name}`
+        .toLowerCase()
+        .includes(query.toLowerCase()),
+  );
+  const observedChartKey =
+    chartCaseKey ??
+    scoped.find((row) => isCaseActive(row.run))?.key ??
+    scoped[0]?.key ??
+    "";
+  const observedCase = scoped.find((row) => row.key === observedChartKey);
+  useEffect(() => {
+    if (chartCaseKey === null && observedChartKey)
+      setChartCaseKey(observedChartKey);
+  }, [chartCaseKey, observedChartKey]);
+  const currentCasePage = Math.min(
+    casePage,
+    Math.max(0, Math.ceil(visible.length / 30) - 1),
+  );
+  const project = projects.find((p) => p.id === (detail?.projectId ?? scope));
+  const savedCase = project?.cases.find((c) => c.id === detail?.caseId);
+  const template = ws.templates.find((t) => t.id === project?.templateId);
+  const signals = definitions.get(template?.id ?? "") ?? [];
+  const run = detail
+    ? runtime.runs[caseKey(detail.projectId, detail.caseId)]
+    : undefined;
+  const locked = isCaseActive(run);
+  const observedRun =
+    run?.targets?.find((t) => t.connection.id === targetId) ??
+    run?.targets?.[0] ??
+    run;
+  const dirty = !!draft && JSON.stringify(draft) !== JSON.stringify(savedCase);
+  const missingExcel = template?.mode === "excel" && !template.signalTable;
+  const signalReady =
+    !!template &&
+    !missingExcel &&
+    (draft?.jsonText !== undefined ||
+      !(template.signalTable || template.profile === "pma8t-v08") ||
+      metadata.length > 0);
+  const systems = useMemo(
+    () => [...new Set(signals.map((s) => s.system))],
+    [signals],
+  );
+  const filteredSignals = useMemo(
+    () =>
+      signals.filter(
+        (s) =>
+          (!system || s.system === system) &&
+          (!selectedOnly || (draft && Object.hasOwn(draft.signals, s.key))) &&
+          `${s.name} ${s.description}`
+            .toLowerCase()
+            .includes(signalQuery.toLowerCase()),
+      ),
+    [signals, system, selectedOnly, draft, signalQuery],
+  );
+  const signalKeys = new Set(signals.map((s) => s.key));
+  const missingKeys = Object.keys(draft?.signals ?? {}).filter(
+    (key) => !signalKeys.has(key),
+  );
+  const lastSignalPage = Math.max(
+    0,
+    Math.ceil(filteredSignals.length / 30) - 1,
+  );
+  const currentSignalPage = Math.min(signalPage, lastSignalPage);
+  const active = scoped.filter((row) => isCaseActive(row.run));
+  const counts = [
+    { key: "active", label: "执行中", value: active.length },
+    {
+      key: "idle",
+      label: "未运行",
+      value: scoped.filter((row) => !row.run).length,
+    },
+    {
+      key: "completed",
+      label: "已完成",
+      value: scoped.filter((row) => row.run?.status === "completed").length,
+    },
+    {
+      key: "stopped",
+      label: "已停止",
+      value: scoped.filter((row) => row.run?.status === "stopped").length,
+    },
+    {
+      key: "failed",
+      label: "失败",
+      value: scoped.filter((row) => row.run?.status === "failed").length,
+    },
+  ];
+  const totals = scoped.reduce(
+    (sum, row) => ({
+      tx: sum.tx + (row.run?.tx ?? 0),
+      rx: sum.rx + (row.run?.rx ?? 0),
+      txBytes: sum.txBytes + (row.run?.txBytes ?? 0),
+      errors: sum.errors + (row.run?.errors ?? 0),
+    }),
+    { tx: 0, rx: 0, txBytes: 0, errors: 0 },
+  );
+  const samples = Array.from({ length: 60 }, (_, i) => ({
+    second: Math.floor(runtime.now / 1000) - 60 + i,
+    tx: 0,
+    rx: 0,
+  }));
+  for (const row of scoped)
+    for (const sample of trafficSamples(
+      row.run?.traffic,
+      Math.floor(runtime.now / 1000),
+    )) {
+      const target = samples.find((s) => s.second === sample.second);
+      if (target) {
+        target.tx += sample.tx;
+        target.rx += sample.rx;
+      }
+    }
+  const ranked = [...scoped]
+    .filter((row) => row.run?.tx)
+    .sort((a, b) => b.run.tx - a.run.tx)
+    .slice(0, 8);
+  const recent = scoped
+    .flatMap((row) =>
+      (row.run?.events ?? [])
+        .filter((e) => !["tx", "rx"].includes(e.kind))
+        .map((event) => ({ ...event, row })),
+    )
+    .sort((a, b) => b.timestamp - a.timestamp)
+    .slice(0, view === "events" ? 100 : 8);
+  const comparisons = scoped
+    .filter((row) => checked.includes(row.key))
+    .flatMap((row) =>
+      (definitions.get(row.project.templateId) ?? [])
+        .filter((s) => Object.hasOwn(row.item.signals, s.key))
+        .map((signal) => ({ ...row, signal })),
+    )
+    .filter((row) =>
+      `${row.item.name} ${row.signal.name} ${row.signal.description}`
+        .toLowerCase()
+        .includes(compareQuery.toLowerCase()),
+    );
+  const currentComparePage = Math.min(
+    comparePage,
+    Math.max(0, Math.ceil(comparisons.length / 30) - 1),
+  );
+
+  function changeProject(id: string, change: (project: Project) => Project) {
+    setWs((old) => ({
+      ...old,
+      projects: (old.projects ?? []).map((p) => (p.id === id ? change(p) : p)),
+    }));
+  }
+  function filterCases(status: string) {
+    setStatusFilter(status);
+    requestAnimationFrame(() =>
+      document
+        .querySelector(".console-cases")
+        ?.scrollIntoView({ block: "start" }),
+    );
+  }
+  function openCase(p: Project, item: SendCase) {
+    setChartCaseKey(caseKey(p.id, item.id));
+    onViewChange("cases");
+    setTargetId("");
+    setDetail({ projectId: p.id, caseId: item.id });
+    setDraft(structuredClone(item));
+    setError("");
+    setSignalPage(0);
+    setSystem("");
+    setSignalQuery("");
+    setSelectedOnly(false);
+  }
+  function addCase(p: Project, source?: SendCase) {
+    if (p.cases.length >= 1000) {
+      setError("每个项目最多保存 1000 个用例。");
+      return;
+    }
+    if (!p.connectionIds.length) {
+      setError("请先为项目选择一个连接配置。");
+      return;
+    }
+    const next = source
+      ? {
+          ...structuredClone(source),
+          id: crypto.randomUUID(),
+          name: `${source.name} 副本`,
+        }
+      : newCase(p);
+    if (
+      !source &&
+      ws.connections.find((c) => c.id === next.connectionId)?.protocol ===
+        "websocket"
+    )
+      next.jsonText = "{}";
+    changeProject(p.id, (old) => ({ ...old, cases: [...old.cases, next] }));
+    openCase(p, next);
+  }
+  async function startCase(p: Project, item: SendCase) {
+    setError("");
+    try {
+      const t = ws.templates.find((t) => t.id === p.templateId);
+      const ids = caseConnectionIds(item);
+      const targets = ws.connections.filter(
+        (c) => ids.includes(c.id) && p.connectionIds.includes(c.id),
+      );
+      if (!t || !ids.length || targets.length !== ids.length)
+        throw new Error("项目报文或用例通信地址不可用，请打开项目设置修复。");
+      if (
+        item.jsonText === undefined &&
+        (t.signalTable || t.profile === "pma8t-v08") &&
+        !metadata.length
+      )
+        throw new Error("请等待全量信号表加载完成。");
+      await runtime.start(p.id, item, t, targets, definitions.get(t.id) ?? []);
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+  async function saveCase() {
+    if (!project || !draft || !template || locked) return;
+    try {
+      if (
+        !caseConnectionIds(draft).length ||
+        caseConnectionIds(draft).some(
+          (id) => !project.connectionIds.includes(id),
+        )
+      )
+        throw new Error("请选择项目内的连接配置。");
+      const generatedPayload = buildCasePayload(template, draft, signals);
+      if (
+        draft.jsonText === undefined &&
+        ws.connections.some(
+          (c) =>
+            caseConnectionIds(draft).includes(c.id) &&
+            c.protocol === "websocket",
+        )
+      )
+        throw new Error("WebSocket 用例请选择 JSON 消息模式。");
+      if (generatedPayload.packet.generators?.length) {
+        if (!isTauri())
+          throw new Error("动态生成校验需要桌面端，请在桌面应用中保存。");
+        await invoke("build_packet", {
+          request: generatedPayload.packet,
+          suffix: "",
+        });
+      }
+      changeProject(project.id, (p) => ({
+        ...p,
+        cases: p.cases.map((c) =>
+          c.id === draft.id ? structuredClone(draft) : c,
+        ),
+      }));
+      setError("");
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+  async function previewGeneration() {
+    if (!template || !draft) return;
+    const epoch = ++previewEpoch.current;
+    setPreviewing(true);
+    setError("");
+    try {
+      if (!isTauri()) throw new Error("生成预览需要桌面端。");
+      const payload = buildCasePayload(template, draft, signals);
+      const observed = signals.filter((s) => draft.generators?.[s.key]);
+      const rows = observed.map((s) => ({
+        name: s.name,
+        values: [] as string[],
+      }));
+      for (let index = 0; index < 3; index++) {
+        const packet = await invoke<Packet>("build_packet", {
+          request: {
+            ...payload.packet,
+            iteration: index,
+            elapsedMs: index * draft.intervalMs,
+          },
+          suffix: "",
+        });
+        observed.forEach((signal, i) =>
+          rows[i].values.push(actualSignalValue(packet.bytes, packet, signal)),
+        );
+      }
+      if (previewEpoch.current === epoch) setGenerationPreview(rows);
+    } catch (e) {
+      if (previewEpoch.current === epoch) setError(String(e));
+    } finally {
+      setPreviewing(false);
+    }
+  }
+  function signalActual(current: CaseRun | undefined, signal: CaseSignal) {
+    if (!current?.packet || !current.lastBytes.length) return "—";
+    const snapshotSignal = current.signalIndex.get(signal.key);
+    return snapshotSignal
+      ? actualSignalValue(current.lastBytes, current.packet, snapshotSignal)
+      : "—";
+  }
+  function removeConfirmed() {
+    if (!deleteTarget) return;
+    if (deleteTarget.caseId) {
+      if (
+        isCaseActive(
+          runtime.runs[caseKey(deleteTarget.projectId, deleteTarget.caseId)],
+        )
+      )
+        return;
+      changeProject(deleteTarget.projectId, (p) => ({
+        ...p,
+        cases: p.cases.filter((c) => c.id !== deleteTarget.caseId),
+      }));
+      setDetail(null);
+      setDraft(null);
+    } else {
+      if (
+        rows.some(
+          (r) => r.project.id === deleteTarget.projectId && isCaseActive(r.run),
+        )
+      )
+        return;
+      setWs((old) => ({
+        ...old,
+        projects: old.projects?.filter((p) => p.id !== deleteTarget.projectId),
+      }));
+    }
+    setDeleteTarget(null);
+  }
+
+  return (
+    <div className={`project-console console-view-${view}`}>
+      {view !== "overview" && (
+        <div className="console-toolbar">
+          <div className="console-context">
+            <span className={`status-dot ${active.length ? "live" : ""}`} />
+            <strong>{projects[0]?.name}</strong>
+            <span>
+              {projects[0]?.connectionIds.length ?? 0} 个通信地址 ·{" "}
+              {rows.length} 个用例
+            </span>
+          </div>
+          <div className="row">
+            <Button variant="outline" onClick={exportWorkspace}>
+              <Download size={14} />
+              导出配置
+            </Button>
+          </div>
+        </div>
+      )}
+      {(error || loadError) && (
+        <div role="alert" className="console-error">
+          {error || loadError}
+          <Button variant="ghost" size="sm" onClick={() => setError("")}>
+            关闭
+          </Button>
+        </div>
+      )}
+      {deleteTarget && (
+        <div className="console-error" role="alert">
+          删除{deleteTarget.caseId ? "用例" : "项目及其用例"}配置？
+          <Button variant="destructive" size="sm" onClick={removeConfirmed}>
+            确认删除
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setDeleteTarget(null)}
+          >
+            取消
+          </Button>
+        </div>
+      )}
+      {!(detail && view === "cases") ? (
+        <>
+          {view === "overview" && (
+            <>
+              <ConsoleDashboard
+                states={counts}
+                totals={totals}
+                samples={samples}
+                ranked={ranked.map((row) => ({
+                  key: row.key,
+                  name: row.item.name,
+                  tx: row.run.tx,
+                }))}
+                filter={filterCases}
+                observe={(key) => {
+                  setChartCaseKey(key);
+                  requestAnimationFrame(() =>
+                    document
+                      .querySelector(".case-signal-charts")
+                      ?.scrollIntoView({ block: "start" }),
+                  );
+                }}
+                errors={() => onViewChange("events")}
+              />
+              <CaseSignalCharts
+                caseContext={
+                  <>
+                    <div className="trace-case-identity">
+                      <strong>
+                        {observedCase?.item.name ?? "请选择要观察和操作的用例"}
+                      </strong>
+                      {observedCase && (
+                        <span
+                          className={`case-status state-${statusOf(observedCase.run)}`}
+                        >
+                          {caseStatusNames[statusOf(observedCase.run)]}
+                        </span>
+                      )}
+                      <span>最近发送 {stamp(observedCase?.run?.lastTxAt)}</span>
+                    </div>
+                    {observedCase && (
+                      <p className="trace-case-destinations">
+                        发送至：
+                        {ws.connections
+                          .filter((c) =>
+                            caseConnectionIds(observedCase.item).includes(c.id),
+                          )
+                          .map((c) =>
+                            c.protocol === "tcp-server"
+                              ? `${c.name}（监听 ${c.localHost}:${c.localPort}，向已连接客户端发送）`
+                              : `${c.name}（${c.protocol === "websocket" ? c.websocketUrl : `${c.host}:${c.port}`}）`,
+                          )
+                          .join("、") || "未配置地址"}{" "}
+                        · 间隔 {observedCase.item.intervalMs} ms ·{" "}
+                        {observedCase.item.count
+                          ? `${observedCase.item.count} 次`
+                          : "持续发送"}
+                      </p>
+                    )}
+                    <p className="trace-case-help">
+                      启停操作作用于此用例的全部发送地址；下方“观察地址”只切换曲线数据。
+                    </p>
+                  </>
+                }
+                caseActions={
+                  <>
+                    {!scoped.length ? (
+                      <Button
+                        onClick={() => project && addCase(project)}
+                        disabled={!project}
+                      >
+                        <Plus size={13} />
+                        新建用例
+                      </Button>
+                    ) : (
+                      <Button
+                        aria-label={
+                          observedCase
+                            ? `启动用例 ${observedCase.item.name}`
+                            : "启动用例"
+                        }
+                        disabled={
+                          !observedCase ||
+                          !runtime.ready ||
+                          isCaseActive(observedCase.run) ||
+                          !(
+                            observedCase?.item.jsonText !== undefined ||
+                            signalReady
+                          )
+                        }
+                        onClick={() =>
+                          observedCase &&
+                          void startCase(
+                            observedCase.project,
+                            observedCase.item,
+                          )
+                        }
+                      >
+                        <Play size={13} />
+                        启动用例
+                      </Button>
+                    )}
+                    <Button
+                      variant="outline"
+                      aria-label={
+                        observedCase
+                          ? `停止用例 ${observedCase.item.name}`
+                          : "停止用例"
+                      }
+                      disabled={
+                        !observedCase ||
+                        !isCaseActive(observedCase.run) ||
+                        observedCase.run?.status === "stopping"
+                      }
+                      onClick={() =>
+                        observedCase && void runtime.stop(observedCase.key)
+                      }
+                    >
+                      <Square size={13} />
+                      停止用例
+                    </Button>
+                    <Button
+                      variant="outline"
+                      disabled={!observedCase}
+                      aria-label={
+                        observedCase
+                          ? `配置用例 ${observedCase.item.name}`
+                          : "配置用例"
+                      }
+                      onClick={() =>
+                        observedCase &&
+                        openCase(observedCase.project, observedCase.item)
+                      }
+                    >
+                      配置用例
+                    </Button>
+                    <Button
+                      variant="outline"
+                      disabled={!observedCase}
+                      onClick={() => {
+                        if (observedCase)
+                          setChecked((old) =>
+                            old.includes(observedCase.key)
+                              ? old
+                              : [...old, observedCase.key],
+                          );
+                        onViewChange("values");
+                      }}
+                    >
+                      信号值对照
+                    </Button>
+                  </>
+                }
+                cases={scoped.map((row) => ({
+                  key: row.key,
+                  item: row.item,
+                  run: row.run,
+                  signals:
+                    row.item.jsonText !== undefined
+                      ? []
+                      : (definitions.get(row.project.templateId) ?? []),
+                }))}
+                selectedKey={observedChartKey}
+                onSelect={(key) => {
+                  setChartCaseKey(key);
+                  if (key && !checked.includes(key))
+                    setChecked((old) => [...old, key]);
+                }}
+                connections={ws.connections}
+                now={runtime.now}
+              />
+              {observedCase?.item.jsonText !== undefined && (
+                <JsonMessageLog
+                  run={observedCase.run?.targets?.[0] ?? observedCase.run}
+                />
+              )}
+            </>
+          )}
+          {(view === "overview" || view === "cases" || view === "values") && (
+            <section className="panel console-cases">
+              <div className="panel-heading">
+                <div>
+                  <h2>{view === "overview" ? "用例运行状态" : "发送用例"}</h2>
+                  <span className="subtle">
+                    {visible.length} / {scoped.length}
+                  </span>
+                </div>
+                <div className="row">
+                  <Button
+                    variant="outline"
+                    disabled={
+                      !checked.some((key) => isCaseActive(runtime.runs[key]))
+                    }
+                    onClick={() => {
+                      for (const key of checked) void runtime.stop(key);
+                    }}
+                  >
+                    <Square size={13} />
+                    停止所选
+                  </Button>
+                  <Button
+                    disabled={!project}
+                    onClick={() => project && addCase(project)}
+                  >
+                    <Plus size={14} />
+                    新建用例
+                  </Button>
+                </div>
+              </div>
+              <div className="console-filters">
+                <Input
+                  aria-label="搜索用例"
+                  placeholder="搜索项目或用例名称"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+                <Select
+                  value={statusFilter || "all"}
+                  onValueChange={(v) => setStatusFilter(v === "all" ? "" : v)}
+                >
+                  <SelectTrigger aria-label="用例状态筛选">
+                    <SelectValue placeholder="全部状态" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">全部状态</SelectItem>
+                    {counts.map((c) => (
+                      <SelectItem value={c.key} key={c.key}>
+                        {c.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <span className="help-text">
+                  {project
+                    ? "点击“信号图”切换观察用例；点击用例名称配置发送参数"
+                    : "选择具体项目后可配置连接并新建用例"}
+                </span>
+              </div>
+              <div className="console-table-scroll">
+                <table className="console-table">
+                  <thead>
+                    <tr>
+                      <th>选择</th>
+                      <th>用例 / 项目</th>
+                      <th>连接协议</th>
+                      <th>状态</th>
+                      <th>覆盖信号</th>
+                      <th>发送 / 接收</th>
+                      <th>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visible
+                      .slice(currentCasePage * 30, (currentCasePage + 1) * 30)
+                      .map((row) => {
+                        const targets = ws.connections.filter((c) =>
+                          caseConnectionIds(row.item).includes(c.id),
+                        );
+                        const c = targets[0];
+                        return (
+                          <tr
+                            key={row.key}
+                            className={
+                              view === "overview" &&
+                              row.key === observedChartKey
+                                ? "selected"
+                                : undefined
+                            }
+                          >
+                            <td>
+                              <input
+                                type="checkbox"
+                                aria-label={`选择用例 ${row.item.name}`}
+                                checked={checked.includes(row.key)}
+                                onChange={(e) => {
+                                  const next = e.target.checked
+                                    ? [...checked, row.key]
+                                    : checked.filter((key) => key !== row.key);
+                                  setChecked(next);
+                                  if (e.target.checked)
+                                    setChartCaseKey(row.key);
+                                  else if (chartCaseKey === row.key)
+                                    setChartCaseKey(next.at(-1) ?? "");
+                                  setComparePage(0);
+                                }}
+                              />
+                            </td>
+                            <td>
+                              <button
+                                className="text-button"
+                                onClick={() => openCase(row.project, row.item)}
+                              >
+                                {row.item.name}
+                              </button>
+                              <small>
+                                {row.project.name} · 列车{" "}
+                                {row.item.variables?.trainNumber ??
+                                  (row.item.trainNumber ||
+                                    ws.templates.find(
+                                      (t) => t.id === row.project.templateId,
+                                    )?.variables.trainNumber ||
+                                    "—")}
+                              </small>
+                            </td>
+                            <td>
+                              {ws.connections
+                                .filter((c) =>
+                                  caseConnectionIds(row.item).includes(c.id),
+                                )
+                                .map((c) => c.name)
+                                .join("、") || "地址已删除"}
+                              <small>
+                                {caseConnectionIds(row.item).length} 个地址
+                              </small>
+                            </td>
+                            <td>
+                              <span
+                                className={`case-status state-${statusOf(row.run)}`}
+                              >
+                                {caseStatusNames[statusOf(row.run)]}
+                              </span>
+                            </td>
+                            <td>
+                              {row.item.jsonText !== undefined
+                                ? "JSON"
+                                : Object.keys(row.item.signals).length}
+                              <small>
+                                {row.item.intervalMs} ms ·{" "}
+                                {row.item.count || "持续"} 次
+                              </small>
+                            </td>
+                            <td className="mono">
+                              {row.run?.tx ?? 0} / {row.run?.rx ?? 0}
+                            </td>
+                            <td>
+                              <div className="row">
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={
+                                    !runtime.ready ||
+                                    isCaseActive(row.run) ||
+                                    !(
+                                      row.item.jsonText !== undefined ||
+                                      signalReady
+                                    )
+                                  }
+                                  onClick={() =>
+                                    void startCase(row.project, row.item)
+                                  }
+                                >
+                                  <Play size={12} />
+                                  启动
+                                </Button>
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={
+                                    !isCaseActive(row.run) ||
+                                    row.run?.status === "stopping"
+                                  }
+                                  onClick={() => void runtime.stop(row.key)}
+                                >
+                                  <Square size={12} />
+                                  停止
+                                </Button>
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  aria-label={`查看 ${row.item.name} 信号图`}
+                                  onClick={() => {
+                                    setChartCaseKey(row.key);
+                                    requestAnimationFrame(() =>
+                                      document
+                                        .querySelector(".case-signal-charts")
+                                        ?.scrollIntoView({
+                                          behavior: window.matchMedia(
+                                            "(prefers-reduced-motion: reduce)",
+                                          ).matches
+                                            ? "auto"
+                                            : "smooth",
+                                          block: "start",
+                                        }),
+                                    );
+                                  }}
+                                >
+                                  <Activity size={12} />
+                                  信号图
+                                </Button>
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  aria-label={`复制用例 ${row.item.name}`}
+                                  onClick={() => addCase(row.project, row.item)}
+                                >
+                                  <Copy size={12} />
+                                </Button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                  </tbody>
+                </table>
+              </div>
+              {!visible.length && (
+                <div className="console-empty">
+                  {scoped.length
+                    ? "没有匹配的用例，请调整搜索或状态筛选。"
+                    : "还没有发送用例。选择项目后，新建用例并挑选需要修改的信号。"}
+                </div>
+              )}
+              <Pager
+                page={currentCasePage}
+                total={visible.length}
+                change={setCasePage}
+              />
+            </section>
+          )}
+          {(view === "cases" || view === "values") && (
+            <CaseSignalCharts
+              cases={scoped.map((row) => ({
+                key: row.key,
+                item: row.item,
+                run: row.run,
+                signals:
+                  row.item.jsonText !== undefined
+                    ? []
+                    : (definitions.get(row.project.templateId) ?? []),
+              }))}
+              selectedKey={observedChartKey}
+              onSelect={(key) => {
+                setChartCaseKey(key);
+                if (key && !checked.includes(key))
+                  setChecked((old) => [...old, key]);
+              }}
+              connections={ws.connections}
+              now={runtime.now}
+            />
+          )}
+          {view === "overview" && (
+            <details className="console-diagnostics">
+              <summary>
+                统计说明与配置导出 <span>统计范围、计数规则</span>
+              </summary>
+
+              <div className="console-diagnostics-actions">
+                <Button variant="outline" onClick={exportWorkspace}>
+                  <Download size={14} />
+                  导出配置
+                </Button>
+              </div>
+              <p className="help-text">
+                看板统计当前项目在本次应用会话中各用例最近一次执行的数据；重启用例后，该用例的计数重新开始。通信速率展示最近
+                60 秒，发送量按网络写入次数统计。
+              </p>
+            </details>
+          )}
+          {view === "events" && (
+            <div
+              className={`console-charts console-secondary ${view === "events" ? "events-only" : ""}`}
+            >
+              <section className="panel console-chart">
+                <div className="panel-heading">
+                  <h2>用例发送量 · 前 8</h2>
+                  <span className="subtle">网络写入次数</span>
+                </div>
+                {ranked.length ? (
+                  <div className="case-ranking">
+                    {ranked.map((row) => (
+                      <button
+                        key={row.key}
+                        onClick={() => openCase(row.project, row.item)}
+                      >
+                        <span>
+                          {row.item.name}
+                          <small>
+                            {row.project.name} · 列车{" "}
+                            {row.item.variables?.trainNumber ??
+                              (row.item.trainNumber ||
+                                ws.templates.find(
+                                  (t) => t.id === row.project.templateId,
+                                )?.variables.trainNumber ||
+                                "—")}
+                          </small>
+                        </span>
+                        <i>
+                          <b
+                            style={{
+                              width: `${(row.run.tx / ranked[0].run.tx) * 100}%`,
+                            }}
+                          />
+                        </i>
+                        <strong>{row.run.tx}</strong>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="console-empty">
+                    首次发送后展示。点击条目进入用例。
+                  </div>
+                )}
+              </section>
+              <section className="panel console-chart">
+                <div className="panel-heading">
+                  <h2>最近运行事件</h2>
+                  <span className="subtle">连接 / 任务 / 错误</span>
+                </div>
+                {recent.length ? (
+                  <ol className="case-event-list">
+                    {recent.map((e, i) => (
+                      <li key={`${e.timestamp}-${i}`}>
+                        <time>{stamp(e.timestamp)}</time>
+                        <button
+                          onClick={() => openCase(e.row.project, e.row.item)}
+                        >
+                          {e.row.item.name}
+                        </button>
+                        <span title={e.message}>{e.message || e.kind}</span>
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <div className="console-empty">
+                    启动用例后，连接过程和错误原因会显示在这里。
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
+          {view === "values" && (
+            <section className="panel console-values">
+              <div className="panel-heading">
+                <h2>所选用例 · 信号值对照</h2>
+                <span className="subtle">
+                  已选择 {scoped.filter((r) => checked.includes(r.key)).length}{" "}
+                  个用例
+                </span>
+              </div>
+              <div className="console-filters">
+                <input
+                  aria-label="搜索对照信号"
+                  value={compareQuery}
+                  onChange={(e) => {
+                    setCompareQuery(e.target.value);
+                    setComparePage(0);
+                  }}
+                  placeholder="搜索用例、信号名称或 VID"
+                />
+                <span className="help-text">
+                  最近实际值从最后一次 TX 字节解码；无发送时显示 —。
+                </span>
+              </div>
+              <div className="console-table-scroll">
+                <table className="console-table">
+                  <thead>
+                    <tr>
+                      <th>用例</th>
+                      <th>已选信号</th>
+                      <th>默认值</th>
+                      <th>保存值</th>
+                      <th>最近实际值 / 地址</th>
+                      <th>发送时间</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {comparisons
+                      .slice(
+                        currentComparePage * 30,
+                        (currentComparePage + 1) * 30,
+                      )
+                      .map((row) => (
+                        <tr key={`${row.key}/${row.signal.key}`}>
+                          <td>
+                            <button
+                              className="text-button"
+                              onClick={() => openCase(row.project, row.item)}
+                            >
+                              {row.item.name}
+                            </button>
+                          </td>
+                          <td>
+                            {row.signal.name}
+                            <small>{row.signal.description}</small>
+                          </td>
+                          <td className="mono">{row.signal.defaultValue}</td>
+                          <td className="mono">
+                            {generatorLabel(row.item, row.signal.key)}
+                          </td>
+                          <td className="mono">
+                            {row.run?.packet
+                              ? row.run.signalIndex.has(row.signal.key)
+                                ? actualSignalValue(
+                                    row.run.lastBytes,
+                                    row.run.packet,
+                                    row.run.signalIndex.get(row.signal.key)!,
+                                  )
+                                : "未输出"
+                              : "—"}
+                            <small>
+                              {row.run?.lastTxAt
+                                ? row.run.connection.name
+                                : "尚未发送"}
+                            </small>
+                          </td>
+                          <td>{stamp(row.run?.lastTxAt)}</td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+              {!comparisons.length && (
+                <div className="console-empty">
+                  勾选上方用例后，查看其选中信号的默认值、保存值和实际发送值。
+                </div>
+              )}
+              <Pager
+                page={currentComparePage}
+                total={comparisons.length}
+                change={setComparePage}
+              />
+            </section>
+          )}
+        </>
+      ) : project && draft ? (
+        <>
+          <div className="case-detail-heading">
+            <Button
+              variant="outline"
+              onClick={() => {
+                setDetail(null);
+                setDraft(null);
+                setError("");
+              }}
+            >
+              <ArrowLeft size={14} />
+              返回控制台
+            </Button>
+            <div>
+              <h2>{savedCase?.name ?? draft.name}</h2>
+              <span>
+                {project.name} · {template?.name ?? "报文已删除"}
+              </span>
+            </div>
+            <span className={`case-status state-${statusOf(run)}`}>
+              {caseStatusNames[statusOf(run)]}
+            </span>
+            <Button
+              disabled={
+                !runtime.ready || locked || dirty || !savedCase || !signalReady
+              }
+              onClick={() => savedCase && void startCase(project, savedCase)}
+            >
+              <Play size={13} />
+              启动用例
+            </Button>
+            <Button
+              variant="outline"
+              disabled={!locked || run?.status === "stopping"}
+              onClick={() => void runtime.stop(caseKey(project.id, draft.id))}
+            >
+              <Square size={13} />
+              停止
+            </Button>
+          </div>
+          <div className="console-detail-layout">
+            <section className="panel case-config">
+              <div className="panel-heading">
+                <h2>用例配置</h2>
+                <span className="subtle">
+                  {dirty ? "有未保存修改" : "已保存"}
+                </span>
+              </div>
+              <fieldset disabled={locked}>
+                <div className="console-form-grid">
+                  <label>
+                    用例名称
+                    <Input
+                      aria-label="用例名称"
+                      maxLength={120}
+                      value={draft.name}
+                      onChange={(e) =>
+                        setDraft({ ...draft, name: e.target.value })
+                      }
+                    />
+                  </label>
+                  <label>
+                    消息类型
+                    <Select
+                      value={draft.jsonText !== undefined ? "json" : "builder"}
+                      onValueChange={(value) =>
+                        setDraft({
+                          ...draft,
+                          jsonText: value === "json" ? "{}" : undefined,
+                        })
+                      }
+                    >
+                      <SelectTrigger aria-label="消息类型">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="builder">报文结构 / 信号</SelectItem>
+                        <SelectItem value="json">JSON 消息</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </label>
+                  <div className="case-targets">
+                    <span>发送到哪些通信地址（可多选）</span>
+                    <div className="target-choice-list">
+                      {project.connectionIds.map((id) => {
+                        const c = ws.connections.find((c) => c.id === id);
+                        return (
+                          <label key={id}>
+                            <input
+                              type="checkbox"
+                              aria-label={`发送到 ${c?.name ?? id}`}
+                              checked={caseConnectionIds(draft).includes(id)}
+                              onChange={(e) => {
+                                const ids = e.target.checked
+                                  ? [...caseConnectionIds(draft), id]
+                                  : caseConnectionIds(draft).filter(
+                                      (value) => value !== id,
+                                    );
+                                setDraft({
+                                  ...draft,
+                                  connectionId: ids[0] ?? "",
+                                  connectionIds: ids,
+                                });
+                              }}
+                            />
+                            <span>
+                              {c?.name ?? "地址已删除"}
+                              <small>
+                                {c
+                                  ? `${protocolNames[c.protocol]} · ${c.protocol === "websocket" ? c.websocketUrl : c.protocol === "tcp-server" ? `${c.localHost}:${c.localPort}` : `${c.host}:${c.port}`}`
+                                  : "请修复配置"}
+                              </small>
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <label>
+                    发送间隔（毫秒）
+                    <Input
+                      type="number"
+                      aria-label="用例发送间隔"
+                      min="10"
+                      max="86400000"
+                      value={draft.intervalMs}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          intervalMs: Number(e.target.value),
+                        })
+                      }
+                    />
+                  </label>
+                  <label>
+                    发送次数（0 为持续）
+                    <Input
+                      type="number"
+                      aria-label="用例发送次数"
+                      min="0"
+                      value={draft.count}
+                      onChange={(e) =>
+                        setDraft({ ...draft, count: Number(e.target.value) })
+                      }
+                    />
+                  </label>
+                </div>
+                {draft.jsonText === undefined && template && (
+                  <CaseVariables
+                    defaults={template.variables}
+                    item={draft}
+                    onChange={setDraft}
+                    trainNumbers={[
+                      ...(project.trainNumbers ?? []),
+                      template.variables.trainNumber ?? "",
+                      ...project.cases.map(
+                        (c) => c.variables?.trainNumber ?? c.trainNumber ?? "",
+                      ),
+                    ]}
+                  />
+                )}
+                {draft.jsonText !== undefined && (
+                  <div className="json-message-editor">
+                    <label>
+                      JSON 消息内容
+                      <Textarea
+                        aria-label="JSON 消息内容"
+                        value={draft.jsonText}
+                        spellCheck={false}
+                        onChange={(e) => {
+                          setDraft({ ...draft, jsonText: e.target.value });
+                          setJsonStatus("");
+                        }}
+                        placeholder={'{ "type": "status", "value": 1 }'}
+                      />
+                    </label>
+                    <div className="row">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => {
+                          try {
+                            setDraft({
+                              ...draft,
+                              jsonText: formatJsonMessage(draft.jsonText!),
+                            });
+                            setError("");
+                          } catch (e) {
+                            setError(String(e));
+                          }
+                        }}
+                      >
+                        格式化 JSON
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => {
+                          try {
+                            validateJsonMessage(draft.jsonText!);
+                            setError("");
+                            setJsonStatus("JSON 格式正确");
+                          } catch (e) {
+                            setError(String(e));
+                            setJsonStatus("");
+                          }
+                        }}
+                      >
+                        校验 JSON
+                      </Button>
+                      <span role="status">{jsonStatus}</span>
+                    </div>
+                    <p className="help-text">
+                      以 UTF-8 文本消息发送。支持对象、数组及其他合法 JSON
+                      值；WebSocket 每次发送一条完整消息。
+                    </p>
+                  </div>
+                )}
+                <div className="row case-save-actions">
+                  <Button disabled={!dirty || !signalReady} onClick={saveCase}>
+                    保存用例
+                  </Button>
+                  <Button
+                    variant="outline"
+                    disabled={!dirty}
+                    onClick={() => {
+                      if (savedCase) setDraft(structuredClone(savedCase));
+                      setError("");
+                    }}
+                  >
+                    放弃修改
+                  </Button>
+                  <Button
+                    variant="outline"
+                    className="text-destructive"
+                    onClick={() =>
+                      setDeleteTarget({
+                        projectId: project.id,
+                        caseId: draft.id,
+                      })
+                    }
+                  >
+                    <Trash2 size={13} />
+                    删除用例
+                  </Button>
+                </div>
+              </fieldset>
+              <p className="help-text">
+                {draft.jsonText !== undefined
+                  ? "修改 JSON 后请保存再启动，运行期间配置锁定。每次发送保留填写的 JSON 内容。"
+                  : "未勾选信号始终使用默认值；勾选但未改值也使用默认值。修改后保存，再启动用例。运行期间配置锁定。"}
+              </p>
+            </section>
+            <section className="panel case-run-summary">
+              <div className="panel-heading">
+                <h2>最近一次执行</h2>
+              </div>
+              <dl>
+                <div>
+                  <dt>开始 / 结束</dt>
+                  <dd>
+                    {stamp(run?.startedAt)} / {stamp(run?.endedAt)}
+                  </dd>
+                </div>
+                <div>
+                  <dt>网络写入 / 接收</dt>
+                  <dd>
+                    {run?.tx ?? 0} / {run?.rx ?? 0}
+                  </dd>
+                </div>
+                <div>
+                  <dt>发送字节</dt>
+                  <dd>{bytes(run?.txBytes ?? 0)}</dd>
+                </div>
+                <div>
+                  <dt>已运行</dt>
+                  <dd>
+                    {run
+                      ? Math.max(
+                          0,
+                          Math.floor(
+                            ((run.endedAt ?? runtime.now) - run.startedAt) /
+                              1000,
+                          ),
+                        )
+                      : 0}{" "}
+                    秒
+                  </dd>
+                </div>
+              </dl>
+              {run?.payload?.packet.variables.trainNumber && (
+                <p>
+                  本轮发送列车：
+                  <strong>{run.payload.packet.variables.trainNumber}</strong>
+                </p>
+              )}
+              <p role="status">{run?.message ?? "尚未运行此用例。"}</p>
+              <p className="help-text">
+                {run
+                  ? run.item.jsonText !== undefined
+                    ? `JSON 文本消息；每个地址按 ${run.item.intervalMs} ms 发送 ${run.item.count || "持续"} 次。`
+                    : `覆盖 ${run.definitions.length} 个信号；每个地址按 ${run.item.intervalMs} ms 发送 ${run.item.count || "持续"} 次。`
+                  : "TCP 服务端会等待客户端接入，再开始发送。"}
+              </p>
+            </section>
+          </div>
+          {draft.jsonText !== undefined ? (
+            <JsonMessageLog run={observedRun} />
+          ) : (
+            <CaseSignalCharts
+              cases={[
+                {
+                  key: caseKey(project.id, draft.id),
+                  item: savedCase ?? draft,
+                  run,
+                  signals,
+                },
+              ]}
+              selectedKey={caseKey(project.id, draft.id)}
+              onSelect={() => {}}
+              connections={ws.connections}
+              now={runtime.now}
+              addressId={targetId}
+              onAddressChange={setTargetId}
+            />
+          )}
+          {run?.targets && (
+            <section className="panel endpoint-runs">
+              <div className="panel-heading">
+                <h2>各地址执行情况</h2>
+                <Select
+                  value={targetId || "default"}
+                  onValueChange={(v) => setTargetId(v === "default" ? "" : v)}
+                >
+                  <SelectTrigger aria-label="查看哪个地址的实际信号值">
+                    <SelectValue placeholder="默认地址" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="default">默认地址</SelectItem>
+                    {run.targets.map((t) => (
+                      <SelectItem key={t.id} value={t.connection.id}>
+                        {t.connection.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="console-table-scroll">
+                <table className="console-table">
+                  <thead>
+                    <tr>
+                      <th>通信地址</th>
+                      <th>状态</th>
+                      <th>发送次数</th>
+                      <th>最近发送</th>
+                      <th>说明</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {run.targets.map((t) => (
+                      <tr key={t.id}>
+                        <td>
+                          <button
+                            className="text-button"
+                            onClick={() => setTargetId(t.connection.id)}
+                          >
+                            {t.connection.name}
+                          </button>
+                          <button
+                            className="icon-btn"
+                            aria-label={`设置 ${t.connection.name}`}
+                            onClick={() => editConnection(t.connection.id)}
+                          >
+                            <Settings2 size={13} />
+                          </button>
+                        </td>
+                        <td>{caseStatusNames[t.status]}</td>
+                        <td>{t.tx}</td>
+                        <td>{stamp(t.lastTxAt)}</td>
+                        <td>{t.message}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+          {draft.jsonText === undefined && (
+            <section className="panel console-values">
+              <div className="panel-heading">
+                <div>
+                  <h2>选择发送信号</h2>
+                  <span className="subtle">
+                    已选 {Object.keys(draft.signals).length} /{" "}
+                    {signals.length.toLocaleString()}
+                  </span>
+                </div>
+                <button
+                  onClick={() => template && editTemplate(template.id)}
+                  disabled={!template}
+                >
+                  查看报文构造
+                </button>
+              </div>
+              <p className="case-signal-help">
+                {template?.signalTable || template?.profile === "pma8t-v08"
+                  ? "按项目全量表顺序组装完整载荷，未选信号使用内置点表默认值。修改原始整数，不做工程量换算；共享字节的冲突覆盖会在构造时提示。"
+                  : "选择模板字段作为信号。未选字段保留模板值；长度、校验与动态时间由构造器计算。重复字段的实际值展示首次实例。"}
+              </p>
+              {signalReady && missingKeys.length > 0 && (
+                <div className="console-error" role="alert">
+                  有 {missingKeys.length} 个已选信号在当前模板中不存在。
+                  <button
+                    disabled={locked}
+                    onClick={() =>
+                      setDraft({
+                        ...draft,
+                        generators: Object.fromEntries(
+                          Object.entries(draft.generators ?? {}).filter(
+                            ([key]) => signalKeys.has(key),
+                          ),
+                        ),
+                        signals: Object.fromEntries(
+                          Object.entries(draft.signals).filter(([key]) =>
+                            signalKeys.has(key),
+                          ),
+                        ),
+                      })
+                    }
+                  >
+                    移除失效信号
+                  </button>
+                </div>
+              )}
+              <div className="console-filters">
+                <Input
+                  aria-label="搜索用例信号"
+                  placeholder="搜索信号名称、VID 或字节偏移"
+                  value={signalQuery}
+                  onChange={(e) => {
+                    setSignalQuery(e.target.value);
+                    setSignalPage(0);
+                  }}
+                />
+                <Select
+                  value={system || "all"}
+                  onValueChange={(v) => {
+                    setSystem(v === "all" ? "" : v);
+                    setSignalPage(0);
+                  }}
+                >
+                  <SelectTrigger aria-label="用例信号子系统">
+                    <SelectValue placeholder="全部子系统 / 字段组" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">全部子系统 / 字段组</SelectItem>
+                    {systems.map((s) => (
+                      <SelectItem key={s} value={s}>
+                        {s}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <label className="check-label">
+                  <input
+                    type="checkbox"
+                    checked={selectedOnly}
+                    onChange={(e) => {
+                      setSelectedOnly(e.target.checked);
+                      setSignalPage(0);
+                    }}
+                  />
+                  仅看已选
+                </label>
+                <button
+                  disabled={locked || !Object.keys(draft.signals).length}
+                  onClick={() =>
+                    setDraft({ ...draft, signals: {}, generators: {} })
+                  }
+                >
+                  取消全部选择
+                </button>
+              </div>
+              <div className="generator-tools">
+                <div>
+                  <strong>每帧生成信号值</strong>
+                  <p>
+                    常量保持固定；随机值和 Rhai 函数在 Rust
+                    后台逐帧生成，未勾选信号继续使用默认值。每用例最多 128
+                    个动态信号。
+                  </p>
+                </div>
+                <label>
+                  时间函数 UTC 偏移（分钟）
+                  <input
+                    type="number"
+                    min={-1439}
+                    max={1439}
+                    aria-label="函数时区偏移"
+                    disabled={locked}
+                    value={draft.generatorOffsetMinutes ?? 480}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        generatorOffsetMinutes: Number(e.target.value),
+                      })
+                    }
+                  />
+                </label>
+                <button
+                  disabled={
+                    previewing ||
+                    !Object.keys(draft.generators ?? {}).length ||
+                    !signalReady
+                  }
+                  onClick={() => void previewGeneration()}
+                >
+                  {previewing ? "生成中…" : "预览 3 帧"}
+                </button>
+                {generationPreview.length > 0 && (
+                  <div className="generation-preview">
+                    <p>
+                      预览帧序号为
+                      0、1、2，不发送数据；随机和时间值与真正发送时可能不同。
+                    </p>
+                    <table className="console-table">
+                      <thead>
+                        <tr>
+                          <th>信号</th>
+                          <th>帧 0</th>
+                          <th>帧 1</th>
+                          <th>帧 2</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {generationPreview.map((row, i) => (
+                          <tr key={i}>
+                            <td>{row.name}</td>
+                            {row.values.map((v, j) => (
+                              <td key={j}>{v}</td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+              <div className="console-table-scroll">
+                <table className="console-table case-signal-table">
+                  <thead>
+                    <tr>
+                      <th>选择</th>
+                      <th>信号 / 字段</th>
+                      <th>类型</th>
+                      <th>默认值</th>
+                      <th>用例发送值</th>
+                      <th>最近实际值</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredSignals
+                      .slice(
+                        currentSignalPage * 30,
+                        (currentSignalPage + 1) * 30,
+                      )
+                      .map((signal) => {
+                        const selected = Object.hasOwn(
+                          draft.signals,
+                          signal.key,
+                        );
+                        return (
+                          <tr
+                            key={signal.key}
+                            className={selected ? "selected" : ""}
+                          >
+                            <td>
+                              <input
+                                type="checkbox"
+                                disabled={locked}
+                                aria-label={`选择信号 ${signal.name} ${signal.key}`}
+                                checked={selected}
+                                onChange={(e) => {
+                                  const values = { ...draft.signals };
+                                  if (e.target.checked)
+                                    values[signal.key] = signal.defaultValue;
+                                  else delete values[signal.key];
+                                  const generators = { ...draft.generators };
+                                  if (!e.target.checked)
+                                    delete generators[signal.key];
+                                  setDraft({
+                                    ...draft,
+                                    signals: values,
+                                    generators,
+                                  });
+                                }}
+                              />
+                            </td>
+                            <td>
+                              {signal.name}
+                              <small>{signal.description}</small>
+                            </td>
+                            <td className="mono">{signal.kind}</td>
+                            <td className="mono">{signal.defaultValue}</td>
+                            <td>
+                              <SignalGeneratorEditor
+                                signal={signal}
+                                disabled={locked || !selected}
+                                value={
+                                  selected
+                                    ? draft.signals[signal.key]
+                                    : signal.defaultValue
+                                }
+                                rule={draft.generators?.[signal.key]}
+                                change={(value, rule) => {
+                                  const generators = { ...draft.generators };
+                                  if (rule) generators[signal.key] = rule;
+                                  else delete generators[signal.key];
+                                  setDraft({
+                                    ...draft,
+                                    signals: {
+                                      ...draft.signals,
+                                      [signal.key]: value,
+                                    },
+                                    generators,
+                                  });
+                                }}
+                              />
+                            </td>
+                            <td className="mono">
+                              {signalActual(observedRun, signal)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                  </tbody>
+                </table>
+              </div>
+              {!signalReady && (
+                <div className="console-empty">
+                  {missingExcel
+                    ? "请先在项目配置的动态报文中上传 Excel 信号表。"
+                    : loadError || "正在载入全量信号表…"}
+                </div>
+              )}
+              {signalReady && !filteredSignals.length && (
+                <div className="console-empty">没有匹配的信号。</div>
+              )}
+              <Pager
+                page={currentSignalPage}
+                total={filteredSignals.length}
+                change={setSignalPage}
+              />
+              <p className="case-signal-help">
+                最近实际值取自 {stamp(observedRun?.lastTxAt)} 的 TX
+                报文。编辑中的值不会影响正在运行或已发送的数据。
+              </p>
+            </section>
+          )}
+          {draft.jsonText === undefined && observedRun?.lastBytes.length ? (
+            <details className="panel case-frame">
+              <summary>
+                最近实际报文（封装前） ·{" "}
+                {observedRun.lastBytes.length.toLocaleString()} B ·{" "}
+                {stamp(observedRun.lastTxAt)}
+              </summary>
+              <p className="help-text">
+                显示封装前报文的前 512 字节；Base64
+                网络内容见通信日志，信号值按此原始报文解码。
+              </p>
+              <pre>
+                {observedRun.lastBytes
+                  .slice(0, 512)
+                  .map((b) => b.toString(16).padStart(2, "0").toUpperCase())
+                  .join(" ")}
+              </pre>
+            </details>
+          ) : null}
+          <div className="console-charts">
+            <section className="panel console-chart">
+              <TrafficRateChart
+                samples={trafficSamples(
+                  run?.traffic,
+                  Math.floor(runtime.now / 1000),
+                )}
+              />
+            </section>
+            <section className="panel console-chart">
+              <div className="panel-heading">
+                <h2>执行事件 · 最近 20 条</h2>
+              </div>
+              <ol className="case-detail-events">
+                {[...(run?.events ?? [])]
+                  .reverse()
+                  .slice(0, 20)
+                  .map((event, i) => (
+                    <li key={i}>
+                      <time>{stamp(event.timestamp)}</time>
+                      <code>{event.kind}</code>
+                      <span>{event.message || event.peer || "数据收发"}</span>
+                    </li>
+                  ))}
+              </ol>
+              {!run?.events.length && (
+                <div className="console-empty">尚无执行事件。</div>
+              )}
+            </section>
+          </div>
+        </>
+      ) : (
+        <div className="console-empty">
+          用例已不存在。
+          <button onClick={() => setDetail(null)}>返回控制台</button>
+        </div>
+      )}
+      <p className="console-footnote">
+        配置自动保存；运行状态、最近 TX
+        与图表只保留在本次应用会话。多个目标绑定同一固定本地端口时需依次运行，TCP
+        服务端默认向全部已接入客户端发送。
+      </p>
+    </div>
+  );
+}
+
+function Pager({
+  page,
+  total,
+  change,
+}: {
+  page: number;
+  total: number;
+  change: (page: number) => void;
+}) {
+  const last = Math.max(0, Math.ceil(total / 30) - 1);
+  return (
+    <div className="console-pager">
+      <span>
+        共 {total.toLocaleString()} 条 · 第 {page + 1} / {last + 1} 页
+      </span>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={page === 0}
+        onClick={() => change(page - 1)}
+      >
+        上一页
+      </Button>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={page === last}
+        onClick={() => change(page + 1)}
+      >
+        下一页
+      </Button>
+    </div>
+  );
+}

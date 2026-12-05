@@ -1,0 +1,38 @@
+node_modules/
+dist/
+src-tauri/target/
+*.tsbuildinfo
+.DS_Store
+
+/src-tauri/gen/schemas/
+
+# Local editor settings and agent scratch files
+.idea/
+.vscode/
+.finesse/
+.impeccable/review/
+.impeccable/shots/
+.impeccable/questions/
+
+# Captured traffic, local data and logs
+artifacts/
+*.log
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite3
+*.db
+__pycache__/
+*.pyc
+
+# Build output and packaged applications
+target/
+coverage/
+*.app/
+*.dmg
+*.msi
+*.exe
+*.deb
+*.rpm
+*.AppImage

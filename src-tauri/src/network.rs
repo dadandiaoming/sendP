@@ -1,0 +1,1256 @@
+use crate::{
+    framing::Framing,
+    packet::{self, BuildRequest, MAX_PACKET},
+};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use futures_util::{stream::SplitSink, SinkExt, StreamExt};
+use serde::{Deserialize, Serialize};
+use tokio_tungstenite::{
+    tungstenite::{protocol::WebSocketConfig, Message},
+    MaybeTlsStream, WebSocketStream,
+};
+const MAX_WIRE_PACKET: usize = MAX_PACKET.div_ceil(3) * 4 + 1;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TransmitFormat {
+    #[default]
+    Raw,
+    Base64Line,
+}
+fn transport_bytes(bytes: &[u8], format: TransmitFormat) -> Vec<u8> {
+    match format {
+        TransmitFormat::Raw => bytes.to_vec(),
+        TransmitFormat::Base64Line => {
+            let mut encoded = STANDARD.encode(bytes).into_bytes();
+            encoded.push(b'\n');
+            encoded
+        }
+    }
+}
+use std::{
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tauri::{AppHandle, Emitter};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{tcp::OwnedWriteHalf, TcpListener, TcpSocket, TcpStream, UdpSocket},
+    sync::{Mutex, RwLock},
+};
+use tokio_util::sync::CancellationToken;
+type WsWriter = SplitSink<WebSocketStream<MaybeTlsStream<TcpStream>>, Message>;
+type Writers = RwLock<HashMap<String, Arc<Mutex<OwnedWriteHalf>>>>;
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplyRule {
+    pub contains: String,
+    pub reply: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionConfig {
+    pub id: String,
+    pub name: String,
+    pub protocol: String,
+    pub host: String,
+    #[serde(default)]
+    pub websocket_url: String,
+    pub port: u16,
+    pub local_host: String,
+    pub local_port: u16,
+    pub timeout_ms: u64,
+    pub reconnect: bool,
+    pub keep_alive: bool,
+    #[serde(default)]
+    pub transmit_format: TransmitFormat,
+    pub framing: Framing,
+    #[serde(default)]
+    pub replies: Vec<ReplyRule>,
+}
+pub struct Session {
+    config: ConnectionConfig,
+    cancel: CancellationToken,
+    done: CancellationToken,
+    writers: Writers,
+    udp: RwLock<Option<Arc<UdpSocket>>>,
+    websocket: Mutex<Option<WsWriter>>,
+    tx: AtomicU64,
+    rx: AtomicU64,
+    tx_bytes: AtomicU64,
+    rx_bytes: AtomicU64,
+}
+#[derive(Default)]
+pub struct Network {
+    pub sessions: RwLock<HashMap<String, Arc<Session>>>,
+    pub jobs: Mutex<HashMap<String, CancellationToken>>,
+    pub sequence: AtomicU64,
+}
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Event {
+    connection_id: String,
+    kind: String,
+    peer: String,
+    message: String,
+    bytes: Vec<u8>,
+    timestamp: u64,
+    tx: u64,
+    rx: u64,
+    tx_bytes: u64,
+    rx_bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    spans: Option<Vec<packet::Span>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    packet_bytes: Option<Vec<u8>>,
+}
+#[derive(Clone)]
+enum EventSink {
+    Native(AppHandle),
+    #[cfg(test)]
+    Test(tokio::sync::mpsc::UnboundedSender<Event>),
+}
+impl EventSink {
+    fn send(&self, event: Event) {
+        match self {
+            Self::Native(app) => {
+                let _ = app.emit("network-event", event);
+            }
+            #[cfg(test)]
+            Self::Test(sender) => {
+                let _ = sender.send(event);
+            }
+        }
+    }
+}
+fn emit(app: &EventSink, s: &Session, kind: &str, peer: &str, message: &str, bytes: Vec<u8>) {
+    emit_with_spans(app, s, kind, peer, message, bytes, None);
+}
+fn emit_with_spans(
+    app: &EventSink,
+    s: &Session,
+    kind: &str,
+    peer: &str,
+    message: &str,
+    bytes: Vec<u8>,
+    packet: Option<(&[u8], &[packet::Span])>,
+) {
+    if kind == "tx" {
+        s.tx.fetch_add(1, Ordering::Relaxed);
+        s.tx_bytes.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+    }
+    if kind == "rx" {
+        s.rx.fetch_add(1, Ordering::Relaxed);
+        s.rx_bytes.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+    }
+    app.send(Event {
+        connection_id: s.config.id.clone(),
+        kind: kind.into(),
+        peer: peer.into(),
+        message: message.into(),
+        packet_bytes: packet
+            .and_then(|(original, _)| (original != bytes).then(|| original.to_vec())),
+        bytes,
+        timestamp: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64,
+        tx: s.tx.load(Ordering::Relaxed),
+        rx: s.rx.load(Ordering::Relaxed),
+        tx_bytes: s.tx_bytes.load(Ordering::Relaxed),
+        rx_bytes: s.rx_bytes.load(Ordering::Relaxed),
+        spans: packet.map(|(_, spans)| spans.to_vec()),
+    });
+}
+async fn session(network: &Network, id: &str) -> Result<Arc<Session>, String> {
+    network
+        .sessions
+        .read()
+        .await
+        .get(id)
+        .cloned()
+        .ok_or("连接不存在".into())
+}
+async fn write(app: &EventSink, s: &Session, bytes: &[u8], peer: &str) -> Result<(), String> {
+    write_with_spans(app, s, bytes, peer, None).await
+}
+async fn write_with_spans(
+    app: &EventSink,
+    s: &Session,
+    bytes: &[u8],
+    peer: &str,
+    spans: Option<&[packet::Span]>,
+) -> Result<(), String> {
+    if bytes.is_empty() || bytes.len() > MAX_PACKET {
+        return Err("发送内容须为 1 字节至 1 MiB".into());
+    }
+    let wire = transport_bytes(bytes, s.config.transmit_format);
+    write_wire(app, s, &wire, peer, spans.map(|spans| (bytes, spans))).await
+}
+// Replay already contains the exact on-wire bytes. Never wrap it in Base64 again.
+async fn write_wire(
+    app: &EventSink,
+    s: &Session,
+    bytes: &[u8],
+    peer: &str,
+    packet: Option<(&[u8], &[packet::Span])>,
+) -> Result<(), String> {
+    if bytes.is_empty() || bytes.len() > MAX_WIRE_PACKET {
+        return Err("网络报文超过编码后长度上限".into());
+    }
+    if s.cancel.is_cancelled() {
+        return Err("连接已关闭".into());
+    }
+    if s.config.protocol == "websocket" {
+        if bytes.len() > MAX_PACKET {
+            return Err("WebSocket 消息超过 1 MiB".into());
+        }
+        let text = std::str::from_utf8(bytes).map_err(|_| "WebSocket JSON 消息必须为 UTF-8")?;
+        serde_json::from_str::<serde_json::Value>(text).map_err(|e| format!("JSON 无效：{e}"))?;
+        let sending = async {
+            let mut writer = s.websocket.lock().await;
+            writer
+                .as_mut()
+                .ok_or_else(|| "WebSocket 未连接".to_string())?
+                .send(Message::Text(text.to_owned().into()))
+                .await
+                .map_err(|e| e.to_string())
+        };
+        let result = tokio::select! { _ = s.cancel.cancelled() => return Err("连接已关闭".into()), r = tokio::time::timeout(Duration::from_millis(s.config.timeout_ms), sending) => r };
+        if let Err(error) = result
+            .map_err(|_| "WebSocket 发送超时".to_string())
+            .and_then(|r| r)
+        {
+            s.cancel.cancel();
+            return Err(error);
+        }
+        emit_with_spans(
+            app,
+            s,
+            "tx",
+            &s.config.websocket_url,
+            "WebSocket JSON 文本消息",
+            bytes.to_vec(),
+            packet,
+        );
+        return Ok(());
+    }
+    if s.config.protocol == "udp" {
+        if bytes.len() > 65507 {
+            return Err("UDP 数据报超过 65507 字节".into());
+        }
+        let socket = s.udp.read().await.clone().ok_or("UDP 未就绪")?;
+        let target = if peer.is_empty() {
+            format!("{}:{}", bracket(&s.config.host), s.config.port)
+        } else {
+            peer.into()
+        };
+        tokio::select! {_=s.cancel.cancelled()=>return Err("连接已关闭".into()),r=socket.send_to(bytes,&target)=>{r.map_err(|e|e.to_string())?;}}
+        emit_with_spans(app, s, "tx", &target, "UDP 数据报", bytes.to_vec(), packet);
+        return Ok(());
+    }
+    let writers: Vec<_> = s
+        .writers
+        .read()
+        .await
+        .iter()
+        .filter(|(p, _)| peer.is_empty() || peer == p.as_str())
+        .map(|(p, w)| (p.clone(), w.clone()))
+        .collect();
+    if writers.is_empty() {
+        return Err("没有可发送的 TCP 客户端".into());
+    }
+    for (p, w) in writers {
+        let result = tokio::select! {_=s.cancel.cancelled()=>return Err("连接已关闭".into()),r=tokio::time::timeout(Duration::from_millis(s.config.timeout_ms),async{w.lock().await.write_all(bytes).await})=>r};
+        result.map_err(|_| "发送超时")?.map_err(|e| e.to_string())?;
+        emit_with_spans(app, s, "tx", &p, "TCP 写入成功", bytes.to_vec(), packet);
+    }
+    Ok(())
+}
+fn bracket(host: &str) -> String {
+    if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]")
+    } else {
+        host.into()
+    }
+}
+async fn receive(app: &EventSink, s: &Session, peer: &str, bytes: Vec<u8>) {
+    emit(
+        app,
+        s,
+        "rx",
+        peer,
+        if s.config.protocol == "websocket" {
+            "WebSocket 消息"
+        } else if s.config.protocol == "udp" {
+            "UDP 数据报"
+        } else if s.config.framing.mode == "raw" {
+            "TCP 数据块"
+        } else {
+            "TCP 完整帧"
+        },
+        bytes.clone(),
+    );
+    if s.config.protocol == "websocket" {
+        return;
+    }
+    for rule in &s.config.replies {
+        if let (Ok(pattern), Ok(reply)) = (
+            packet::parse_hex(&rule.contains),
+            packet::parse_hex(&rule.reply),
+        ) {
+            if !pattern.is_empty() && bytes.windows(pattern.len()).any(|w| w == pattern) {
+                if let Err(e) = write(app, s, &reply, peer).await {
+                    emit(app, s, "error", peer, &e, vec![]);
+                }
+            }
+        }
+    }
+}
+async fn tcp_peer(app: EventSink, s: Arc<Session>, stream: TcpStream) -> Result<(), String> {
+    stream.set_nodelay(true).map_err(|e| e.to_string())?;
+    if s.config.keep_alive {
+        socket2::SockRef::from(&stream)
+            .set_tcp_keepalive(&socket2::TcpKeepalive::new().with_time(Duration::from_secs(30)))
+            .map_err(|e| e.to_string())?;
+    }
+    let peer = stream.peer_addr().map_err(|e| e.to_string())?.to_string();
+    let (mut reader, writer) = stream.into_split();
+    s.writers
+        .write()
+        .await
+        .insert(peer.clone(), Arc::new(Mutex::new(writer)));
+    if s.config.protocol == "tcp-client" {
+        emit(&app, &s, "connected", "", "TCP 已连接", vec![]);
+    }
+    emit(&app, &s, "peer-open", &peer, "客户端已连接", vec![]);
+    let mut buffer = vec![];
+    let mut block = vec![0; 65536];
+    let result = loop {
+        let read =
+            tokio::select! {_=s.cancel.cancelled()=>break Ok(()),r=reader.read(&mut block)=>r};
+        match read {
+            Ok(0) => {
+                if !buffer.is_empty() {
+                    emit(
+                        &app,
+                        &s,
+                        "error",
+                        &peer,
+                        &format!("连接结束，丢弃 {} 字节未完整帧", buffer.len()),
+                        vec![],
+                    );
+                }
+                break Ok(());
+            }
+            Ok(n) => {
+                buffer.extend_from_slice(&block[..n]);
+                match s.config.framing.extract(&mut buffer) {
+                    Ok(frames) => {
+                        for f in frames {
+                            receive(&app, &s, &peer, f).await;
+                        }
+                    }
+                    Err(e) => break Err(e),
+                }
+            }
+            Err(e) => break Err(e.to_string()),
+        }
+    };
+    s.writers.write().await.remove(&peer);
+    emit(&app, &s, "peer-close", &peer, "客户端已断开", vec![]);
+    result
+}
+
+fn websocket_url(value: &str) -> Result<(), String> {
+    let url = url::Url::parse(value).map_err(|_| "请填写完整的 ws:// 或 wss:// 地址")?;
+    if !["ws", "wss"].contains(&url.scheme())
+        || url.host_str().is_none()
+        || url.fragment().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err("WebSocket 地址须为 ws:// 或 wss://，不能包含用户名、密码或片段".into());
+    }
+    Ok(())
+}
+
+async fn websocket_client(app: EventSink, s: Arc<Session>) -> Result<(), String> {
+    loop {
+        emit(&app, &s, "connecting", "", "正在连接 WebSocket", vec![]);
+        let result = tokio::select! {
+            _ = s.cancel.cancelled() => return Ok(()),
+            result = tokio::time::timeout(Duration::from_millis(s.config.timeout_ms),
+                tokio_tungstenite::connect_async_with_config(s.config.websocket_url.trim(), Some(WebSocketConfig::default().max_message_size(Some(MAX_PACKET)).max_frame_size(Some(MAX_PACKET))), false)) => result.map_err(|_| "WebSocket 握手超时".to_string()).and_then(|r| r.map_err(|e| e.to_string()))
+        };
+        match result {
+            Ok((stream, _)) => {
+                let (writer, mut reader) = stream.split();
+                *s.websocket.lock().await = Some(writer);
+                emit(&app, &s, "connected", "", "WebSocket 已连接", vec![]);
+                loop {
+                    let message = tokio::select! {
+                        _ = s.cancel.cancelled() => break,
+                        message = reader.next() => message
+                    };
+                    match message {
+                        Some(Ok(Message::Text(text))) => {
+                            receive(&app, &s, &s.config.websocket_url, text.as_bytes().to_vec())
+                                .await
+                        }
+                        Some(Ok(Message::Binary(bytes))) => {
+                            receive(&app, &s, &s.config.websocket_url, bytes.to_vec()).await
+                        }
+                        Some(Ok(Message::Ping(_))) => {
+                            let flush = async {
+                                let mut writer = s.websocket.lock().await;
+                                if let Some(writer) = writer.as_mut() {
+                                    writer.flush().await.map_err(|e| e.to_string())?;
+                                }
+                                Ok::<_, String>(())
+                            };
+                            tokio::select! { _ = s.cancel.cancelled() => break, _ = tokio::time::timeout(Duration::from_millis(s.config.timeout_ms), flush) => {} }
+                        }
+                        Some(Ok(Message::Close(_))) => {
+                            let closing = async {
+                                if let Some(writer) = s.websocket.lock().await.as_mut() {
+                                    let _ = writer.flush().await;
+                                }
+                            };
+                            let _ = tokio::time::timeout(Duration::from_millis(200), closing).await;
+                            break;
+                        }
+                        None => break,
+                        Some(Err(error)) => {
+                            emit(&app, &s, "error", "", &error.to_string(), vec![]);
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                if s.cancel.is_cancelled() {
+                    let closing = async {
+                        if let Some(writer) = s.websocket.lock().await.as_mut() {
+                            let _ = writer.send(Message::Close(None)).await;
+                        }
+                    };
+                    let _ = tokio::time::timeout(Duration::from_millis(200), closing).await;
+                }
+                *s.websocket.lock().await = None;
+                emit(&app, &s, "peer-close", "", "WebSocket 已断开", vec![]);
+            }
+            Err(error) => emit(&app, &s, "error", "", &error, vec![]),
+        }
+        if !s.config.reconnect || s.cancel.is_cancelled() {
+            return Ok(());
+        }
+        emit(&app, &s, "reconnecting", "", "1 秒后重连 WebSocket", vec![]);
+        tokio::select! { _ = s.cancel.cancelled() => return Ok(()), _ = tokio::time::sleep(Duration::from_secs(1)) => {} }
+    }
+}
+#[tauri::command]
+pub async fn open_connection(
+    app: AppHandle,
+    network: tauri::State<'_, Arc<Network>>,
+    config: ConnectionConfig,
+) -> Result<(), String> {
+    let app = EventSink::Native(app);
+    if config.protocol != "websocket" {
+        config.framing.validate()?;
+    }
+    if config.id.is_empty()
+        || !["tcp-client", "tcp-server", "udp", "websocket"].contains(&config.protocol.as_str())
+    {
+        return Err("非法连接 ID 或协议".into());
+    }
+    if config.timeout_ms < 100 || config.timeout_ms > 120000 {
+        return Err("超时须在 100..120000 ms".into());
+    }
+    if config.protocol == "websocket" {
+        websocket_url(&config.websocket_url)?;
+        if config.transmit_format != TransmitFormat::Raw {
+            return Err("WebSocket 不使用 Base64 单行封装".into());
+        }
+    }
+    if config.protocol != "tcp-server"
+        && config.protocol != "websocket"
+        && (config.host.is_empty() || config.port == 0)
+    {
+        return Err("目标地址和端口不能为空".into());
+    }
+    for r in &config.replies {
+        if packet::parse_hex(&r.contains)?.is_empty() || packet::parse_hex(&r.reply)?.is_empty() {
+            return Err("自动回复内容不能为空".into());
+        }
+    }
+    let s = Arc::new(Session {
+        config: config.clone(),
+        cancel: CancellationToken::new(),
+        done: CancellationToken::new(),
+        writers: RwLock::default(),
+        udp: RwLock::default(),
+        websocket: Mutex::new(None),
+        tx: AtomicU64::new(0),
+        rx: AtomicU64::new(0),
+        tx_bytes: AtomicU64::new(0),
+        rx_bytes: AtomicU64::new(0),
+    });
+    {
+        let mut sessions = network.sessions.write().await;
+        if sessions.contains_key(&config.id) {
+            return Err("请先关闭现有连接".into());
+        }
+        sessions.insert(config.id.clone(), s.clone());
+    }
+    let task_s = s.clone();
+    tauri::async_runtime::spawn(async move {
+        let s = task_s;
+        let result:Result<(),String>=async{
+            match config.protocol.as_str(){
+                "websocket"=> { websocket_client(app.clone(), s.clone()).await?; },
+                "tcp-server"=>{
+                    let listener=TcpListener::bind(format!("{}:{}",bracket(&config.local_host),config.local_port)).await.map_err(|e|e.to_string())?;
+                    emit(&app,&s,"listening","",&format!("监听 {}",listener.local_addr().map_err(|e|e.to_string())?),vec![]);
+                    loop{tokio::select!{_=s.cancel.cancelled()=>break,r=listener.accept()=>{let (stream,_)=r.map_err(|e|e.to_string())?;let (a,c)=(app.clone(),s.clone());tauri::async_runtime::spawn(async move{if let Err(e)=tcp_peer(a.clone(),c.clone(),stream).await{emit(&a,&c,"error","",&e,vec![]);}});}}}
+                },
+                "udp"=>{
+                    let socket=Arc::new(UdpSocket::bind(format!("{}:{}",bracket(&config.local_host),config.local_port)).await.map_err(|e|e.to_string())?);
+                    *s.udp.write().await=Some(socket.clone());emit(&app,&s,"connected","",&format!("UDP 就绪 {}",socket.local_addr().map_err(|e|e.to_string())?),vec![]);let mut buffer=vec![0;65536];
+                    loop{tokio::select!{_=s.cancel.cancelled()=>break,r=socket.recv_from(&mut buffer)=>{let (n,p)=r.map_err(|e|e.to_string())?;receive(&app,&s,&p.to_string(),buffer[..n].to_vec()).await;}}}
+                },
+                _=>loop{
+                    emit(&app,&s,"connecting","","正在连接",vec![]);
+                    let connect=async{
+                        let addresses=tokio::net::lookup_host((config.host.as_str(),config.port)).await.map_err(|e|e.to_string())?;
+                        let mut last="无法解析目标地址".to_string();
+                        for addr in addresses{
+                            let sock=if addr.is_ipv4(){TcpSocket::new_v4()}else{TcpSocket::new_v6()}.map_err(|e|e.to_string())?;
+                            let local=format!("{}:{}",bracket(&config.local_host),config.local_port).parse().map_err(|_|"本地绑定须为 IP 地址")?;
+                            if let Err(e)=sock.bind(local){last=e.to_string();continue;}
+                            match sock.connect(addr).await{Ok(stream)=>return Ok(stream),Err(e)=>last=e.to_string()}
+                        }Err(last)
+                    };
+                    let result=tokio::select!{_=s.cancel.cancelled()=>break,r=tokio::time::timeout(Duration::from_millis(config.timeout_ms),connect)=>r.map_err(|_|"连接超时".to_string()).and_then(|r|r)};
+                    match result{Ok(stream)=>{if let Err(e)=tcp_peer(app.clone(),s.clone(),stream).await{emit(&app,&s,"error","",&e,vec![]);}},Err(e)=>emit(&app,&s,"error","",&e,vec![])}
+                    if !config.reconnect||s.cancel.is_cancelled(){break;}
+                    emit(&app,&s,"reconnecting","","1 秒后重连",vec![]);tokio::select!{_=s.cancel.cancelled()=>break,_=tokio::time::sleep(Duration::from_secs(1))=>{}}
+                }
+            }Ok(())
+        }.await;
+        if let Err(e) = result {
+            emit(&app, &s, "error", "", &e, vec![]);
+        }
+        s.cancel.cancel();
+        s.writers.write().await.clear();
+        *s.udp.write().await = None;
+        *s.websocket.lock().await = None;
+        emit(&app, &s, "closed", "", "连接已关闭", vec![]);
+        s.done.cancel();
+    });
+    Ok(())
+}
+#[tauri::command]
+pub async fn close_connection(
+    network: tauri::State<'_, Arc<Network>>,
+    id: String,
+) -> Result<(), String> {
+    let jobs = network.jobs.lock().await;
+    if let Some(job) = jobs.get(&id) {
+        job.cancel();
+    }
+    drop(jobs);
+    let removed = network.sessions.write().await.remove(&id);
+    if let Some(s) = removed {
+        s.cancel.cancel();
+        s.done.cancelled().await;
+    }
+    Ok(())
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Payload {
+    pub mode: String,
+    pub value: String,
+    pub encoding: String,
+    pub escape: bool,
+    pub suffix: String,
+    pub packet: BuildRequest,
+}
+fn payload_bytes(payload: &Payload, sequence: u64) -> Result<Vec<u8>, String> {
+    let mut bytes = match payload.mode.as_str() {
+        "builder" => {
+            let mut req = payload.packet.clone();
+            req.sequence = sequence;
+            packet::build(&req)?.bytes
+        }
+        "json" => {
+            if payload.value.len() > MAX_PACKET {
+                return Err("JSON 消息超过 1 MiB".into());
+            }
+            serde_json::from_str::<serde_json::Value>(&payload.value)
+                .map_err(|e| format!("JSON 无效：{e}"))?;
+            if !payload.suffix.trim().is_empty() {
+                return Err("JSON 消息不能追加 HEX 结尾".into());
+            }
+            payload.value.as_bytes().to_vec()
+        }
+        "hex" | "file" => packet::parse_hex(&payload.value)?,
+        "text" => packet::encode_text(
+            &if payload.escape {
+                unescape(&payload.value)?
+            } else {
+                payload.value.clone()
+            },
+            &payload.encoding,
+        )?,
+        _ => return Err("未知发送模式".into()),
+    };
+    bytes.extend(packet::parse_hex(&payload.suffix)?);
+    if bytes.is_empty() || bytes.len() > MAX_PACKET {
+        return Err("发送内容须为 1 字节至 1 MiB".into());
+    }
+    Ok(bytes)
+}
+fn prepared_payload(
+    payload: &Payload,
+    sequence: u64,
+) -> Result<(Vec<u8>, Option<Vec<packet::Span>>), String> {
+    if payload.mode == "builder" {
+        let mut req = payload.packet.clone();
+        req.sequence = sequence;
+        let packet = packet::build_with_suffix(&req, &payload.suffix)?;
+        Ok((packet.bytes, Some(packet.spans)))
+    } else {
+        Ok((payload_bytes(payload, sequence)?, None))
+    }
+}
+fn prepared_iteration(
+    payload: &Payload,
+    sequence: u64,
+    iteration: u64,
+    elapsed_ms: u64,
+) -> Result<(Vec<u8>, Option<Vec<packet::Span>>), String> {
+    let mut frame_payload = payload.clone();
+    frame_payload.packet.iteration = iteration;
+    frame_payload.packet.elapsed_ms = elapsed_ms;
+    prepared_payload(&frame_payload, sequence)
+}
+fn unescape(value: &str) -> Result<String, String> {
+    let mut result = String::new();
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            result.push(c);
+            continue;
+        }
+        result.push(match chars.next() {
+            Some('n') => '\n',
+            Some('r') => '\r',
+            Some('t') => '\t',
+            Some('0') => '\0',
+            Some('\\') => '\\',
+            _ => return Err("支持的转义为 \\n \\r \\t \\0 \\\\".into()),
+        });
+    }
+    Ok(result)
+}
+#[tauri::command]
+pub async fn send_once(
+    app: AppHandle,
+    network: tauri::State<'_, Arc<Network>>,
+    id: String,
+    peer: String,
+    payload: Payload,
+) -> Result<(), String> {
+    let app = EventSink::Native(app);
+    let s = session(&network, &id).await?;
+    let sequence = network.sequence.fetch_add(1, Ordering::Relaxed);
+    let (bytes, spans) = prepared_payload(&payload, sequence)?;
+    write_with_spans(&app, &s, &bytes, &peer, spans.as_deref()).await
+}
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplayFrame {
+    pub bytes: Vec<u8>,
+    pub delay_ms: u64,
+}
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobRequest {
+    pub id: String,
+    pub peer: String,
+    pub payload: Payload,
+    pub count: u64,
+    pub interval_ms: u64,
+    #[serde(default)]
+    pub frames: Vec<ReplayFrame>,
+}
+#[tauri::command]
+pub async fn start_job(
+    app: AppHandle,
+    network: tauri::State<'_, Arc<Network>>,
+    request: JobRequest,
+) -> Result<(), String> {
+    let app = EventSink::Native(app);
+    if request.interval_ms < 10 || request.interval_ms > 86400000 {
+        return Err("发送间隔须为 10..86400000 ms".into());
+    }
+    if request.frames.len() > 2000 {
+        return Err("回放最多 2000 帧".into());
+    }
+    for f in &request.frames {
+        if f.bytes.is_empty() || f.bytes.len() > MAX_WIRE_PACKET || f.delay_ms > 86400000 {
+            return Err("非法回放帧".into());
+        }
+    }
+    if request.frames.is_empty() {
+        payload_bytes(&request.payload, network.sequence.load(Ordering::Relaxed))?;
+    }
+    let s = session(&network, &request.id).await?;
+    let cancel = s.cancel.child_token();
+    {
+        let mut jobs = network.jobs.lock().await;
+        if jobs.contains_key(&request.id) {
+            return Err("已有发送任务，请先停止".into());
+        }
+        jobs.insert(request.id.clone(), cancel.clone());
+    }
+    let net = network.inner().clone();
+    tauri::async_runtime::spawn(async move {
+        emit(&app, &s, "job-start", "", "发送任务已启动", vec![]);
+        let mut sent = 0u64;
+        let started = std::time::Instant::now();
+        loop {
+            if cancel.is_cancelled() {
+                break;
+            }
+            if !request.frames.is_empty() {
+                if sent as usize >= request.frames.len() {
+                    break;
+                }
+                let frame = &request.frames[sent as usize];
+                tokio::select! {_=cancel.cancelled()=>break,_=tokio::time::sleep(Duration::from_millis(frame.delay_ms))=>{}}
+            }
+            let data = if request.frames.is_empty() {
+                prepared_iteration(
+                    &request.payload,
+                    net.sequence.fetch_add(1, Ordering::Relaxed),
+                    sent,
+                    started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+                )
+            } else {
+                Ok((request.frames[sent as usize].bytes.clone(), None))
+            };
+            let replies_before = s.rx.load(Ordering::Relaxed);
+            let result = match data {
+                Ok((bytes, spans)) => {
+                    let send = async {
+                        if request.frames.is_empty() {
+                            write_with_spans(&app, &s, &bytes, &request.peer, spans.as_deref())
+                                .await
+                        } else {
+                            write_wire(&app, &s, &bytes, &request.peer, None).await
+                        }
+                    };
+                    tokio::select! {_=cancel.cancelled()=>break,r=send=>r}
+                }
+                Err(e) => Err(e),
+            };
+            if let Err(e) = result {
+                emit(&app, &s, "error", "", &e, vec![]);
+                break;
+            }
+            sent += 1;
+            if request.frames.is_empty() {
+                if request.count != 0 && sent >= request.count {
+                    if s.config.protocol == "websocket" && !cancel.is_cancelled() {
+                        emit(
+                            &app,
+                            &s,
+                            "waiting-reply",
+                            "",
+                            "发送完成，等待接收消息或超时",
+                            vec![],
+                        );
+                        wait_websocket_reply(&s, &cancel, replies_before).await;
+                    }
+                    break;
+                }
+                tokio::select! {_=cancel.cancelled()=>break,_=tokio::time::sleep(Duration::from_millis(request.interval_ms))=>{}}
+            }
+        }
+        net.jobs.lock().await.remove(&request.id);
+        emit(
+            &app,
+            &s,
+            "job-stop",
+            "",
+            &format!("发送任务结束，完成 {sent} 次"),
+            vec![],
+        );
+    });
+    Ok(())
+}
+async fn wait_websocket_reply(s: &Session, cancel: &CancellationToken, previous: u64) {
+    let waiting = async {
+        while s.rx.load(Ordering::Relaxed) <= previous {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::select! {
+        _ = cancel.cancelled() => {},
+        _ = s.cancel.cancelled() => {},
+        _ = tokio::time::timeout(Duration::from_millis(s.config.timeout_ms), waiting) => {},
+    }
+}
+#[tauri::command]
+pub async fn stop_job(network: tauri::State<'_, Arc<Network>>, id: String) -> Result<(), String> {
+    if let Some(c) = network.jobs.lock().await.get(&id) {
+        c.cancel();
+    }
+    Ok(())
+}
+#[tauri::command]
+pub fn preview_payload(payload: Payload, sequence: u64) -> Result<Vec<u8>, String> {
+    payload_bytes(&payload, sequence)
+}
+
+#[tauri::command]
+pub fn next_sequence(network: tauri::State<'_, Arc<Network>>) -> u64 {
+    network.sequence.load(Ordering::Relaxed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn final_websocket_reply_wait_is_bounded_and_cancellable() {
+        let mut session = make_session("websocket", "127.0.0.1".into(), 9000);
+        Arc::get_mut(&mut session).unwrap().config.timeout_ms = 100;
+        let cancel = CancellationToken::new();
+        session.rx.store(1, Ordering::Relaxed);
+        tokio::time::timeout(
+            Duration::from_millis(30),
+            wait_websocket_reply(&session, &cancel, 0),
+        )
+        .await
+        .unwrap();
+        cancel.cancel();
+        tokio::time::timeout(
+            Duration::from_millis(30),
+            wait_websocket_reply(&session, &cancel, 1),
+        )
+        .await
+        .unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            wait_websocket_reply(&session, &CancellationToken::new(), 1),
+        )
+        .await
+        .unwrap();
+    }
+    #[test]
+    fn websocket_urls_and_json_payloads_are_validated_without_changing_literals() {
+        for url in [
+            "ws://127.0.0.1:8080/events?key=a",
+            "wss://example.com/path",
+            "ws://[::1]:9000/",
+        ] {
+            assert!(websocket_url(url).is_ok());
+        }
+        for url in [
+            "http://example.com",
+            "ws://",
+            "ws://example.com/#x",
+            "ws://user:pass@example.com/",
+        ] {
+            assert!(websocket_url(url).is_err());
+        }
+        let mut payload = Payload {
+            mode: "json".into(),
+            value: "{\"value\":18446744073709551615,\"text\":\"中文\"}".into(),
+            encoding: "utf-8".into(),
+            escape: false,
+            suffix: String::new(),
+            packet: BuildRequest::default(),
+        };
+        assert_eq!(
+            payload_bytes(&payload, 0).unwrap(),
+            payload.value.as_bytes()
+        );
+        payload.value = "{bad}".into();
+        assert!(payload_bytes(&payload, 0).unwrap_err().contains("JSON"));
+        payload.value = "{}".into();
+        payload.suffix = "00".into();
+        assert!(payload_bytes(&payload, 0).is_err());
+    }
+
+    #[tokio::test]
+    async fn websocket_loopback_preserves_json_text_boundaries_ping_and_cancellation() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut session = make_session("websocket", "127.0.0.1".into(), addr.port());
+        Arc::get_mut(&mut session).unwrap().config.websocket_url =
+            format!("ws://{addr}/events?key=demo");
+        Arc::get_mut(&mut session).unwrap().config.replies.clear();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_hdr_async(
+                stream,
+                |request: &tokio_tungstenite::tungstenite::handshake::server::Request, response| {
+                    assert_eq!(
+                        request.uri().path_and_query().unwrap().as_str(),
+                        "/events?key=demo"
+                    );
+                    Ok(response)
+                },
+            )
+            .await
+            .unwrap();
+            for expected in [
+                "{\"value\":18446744073709551615,\"text\":\"中文\"}",
+                "[0,true,null]",
+            ] {
+                let message = ws.next().await.unwrap().unwrap();
+                assert!(message.is_text());
+                assert_eq!(message.to_text().unwrap(), expected);
+                ws.send(Message::Text(message.to_text().unwrap().to_string().into()))
+                    .await
+                    .unwrap();
+            }
+            ws.send(Message::Ping(vec![1, 2, 3].into())).await.unwrap();
+            let pong = tokio::time::timeout(Duration::from_secs(3), ws.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            assert_eq!(pong, Message::Pong(vec![1, 2, 3].into()));
+            let close = tokio::time::timeout(Duration::from_secs(3), ws.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            assert!(close.is_close());
+        });
+        let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let sink = EventSink::Test(sender);
+        let task = tokio::spawn(websocket_client(sink.clone(), session.clone()));
+        event(&mut events, "connected").await;
+        assert!(write(&sink, &session, b"{bad}", "").await.is_err());
+        for text in [
+            "{\"value\":18446744073709551615,\"text\":\"中文\"}",
+            "[0,true,null]",
+        ] {
+            write(&sink, &session, text.as_bytes(), "").await.unwrap();
+            assert_eq!(event(&mut events, "tx").await.bytes, text.as_bytes());
+            assert_eq!(event(&mut events, "rx").await.bytes, text.as_bytes());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        session.cancel.cancel();
+        tokio::time::timeout(Duration::from_secs(3), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        server.await.unwrap();
+        assert!(session.websocket.lock().await.is_none());
+    }
+    fn make_session(protocol: &str, host: String, port: u16) -> Arc<Session> {
+        Arc::new(Session {
+            config: ConnectionConfig {
+                id: "test".into(),
+                name: "test".into(),
+                protocol: protocol.into(),
+                host,
+                websocket_url: String::new(),
+                port,
+                local_host: "127.0.0.1".into(),
+                local_port: 0,
+                timeout_ms: 1000,
+                reconnect: false,
+                keep_alive: false,
+                transmit_format: TransmitFormat::Raw,
+                framing: Framing {
+                    mode: "delimiter".into(),
+                    ..Default::default()
+                },
+                replies: vec![ReplyRule {
+                    contains: "AA 01".into(),
+                    reply: "BB 02".into(),
+                }],
+            },
+            cancel: CancellationToken::new(),
+            done: CancellationToken::new(),
+            writers: RwLock::default(),
+            udp: RwLock::default(),
+            websocket: Mutex::new(None),
+            tx: AtomicU64::new(0),
+            rx: AtomicU64::new(0),
+            tx_bytes: AtomicU64::new(0),
+            rx_bytes: AtomicU64::new(0),
+        })
+    }
+    async fn event(
+        receiver: &mut tokio::sync::mpsc::UnboundedReceiver<Event>,
+        kind: &str,
+    ) -> Event {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let e = receiver.recv().await.unwrap();
+                if e.kind == kind {
+                    return e;
+                }
+            }
+        })
+        .await
+        .expect("expected event timed out")
+    }
+
+    #[test]
+    fn job_iteration_recomputes_functions_and_does_not_mutate_saved_payload() {
+        let payload: Payload = serde_json::from_value(serde_json::json!({
+            "mode":"builder","value":"","encoding":"utf-8","escape":false,"suffix":"",
+            "packet":{"fields":[{"id":"n","name":"计数","kind":"u16","value":"0","endian":"be"}],
+              "generators":[{"id":"count","name":"计数","fieldId":"n","kind":"u16","defaultValue":"0","rule":{"mode":"function","code":"return index + elapsedMs;"}}]}
+        })).unwrap();
+        let (first, _) = prepared_iteration(&payload, 100, 0, 0).unwrap();
+        let (second, spans) = prepared_iteration(&payload, 101, 1, 500).unwrap();
+        assert_eq!(first, vec![0, 0]);
+        assert_eq!(second, 501u16.to_be_bytes());
+        assert_eq!(spans.unwrap()[0].length, 2);
+        assert_eq!(payload.packet.iteration, 0);
+        assert_eq!(payload.packet.elapsed_ms, 0);
+        assert_eq!(prepared_iteration(&payload, 102, 0, 0).unwrap().0, first);
+    }
+    #[test]
+    fn base64_transport_is_single_line_padded_and_backward_compatible() {
+        for (raw, encoded) in [
+            (b"f".as_slice(), "Zg==\n"),
+            (b"fo".as_slice(), "Zm8=\n"),
+            (b"foo".as_slice(), "Zm9v\n"),
+        ] {
+            assert_eq!(
+                transport_bytes(raw, TransmitFormat::Base64Line),
+                encoded.as_bytes()
+            );
+            assert_eq!(transport_bytes(raw, TransmitFormat::Raw), raw);
+        }
+        let raw: Vec<_> = (0..=255).cycle().take(MAX_PACKET).collect();
+        let wire = transport_bytes(&raw, TransmitFormat::Base64Line);
+        assert_eq!(wire.len(), MAX_WIRE_PACKET);
+        assert_eq!(wire.iter().filter(|&&b| b == b'\n').count(), 1);
+        assert!(!wire.contains(&b'\r'));
+        assert_eq!(STANDARD.decode(&wire[..wire.len() - 1]).unwrap(), raw);
+        let original = make_session("tcp-client", "127.0.0.1".into(), 9980);
+        let mut legacy = serde_json::to_value(&original.config).unwrap();
+        legacy.as_object_mut().unwrap().remove("transmitFormat");
+        assert_eq!(
+            serde_json::from_value::<ConnectionConfig>(legacy.clone())
+                .unwrap()
+                .transmit_format,
+            TransmitFormat::Raw
+        );
+        legacy["transmitFormat"] = serde_json::json!("unknown");
+        assert!(serde_json::from_value::<ConnectionConfig>(legacy).is_err());
+    }
+    #[tokio::test]
+    async fn base64_tcp_full_frames_decode_exactly_and_replay_is_not_double_encoded() {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (server, _) = listener.accept().await.unwrap();
+        let mut session = make_session("tcp-server", "127.0.0.1".into(), 0);
+        Arc::get_mut(&mut session).unwrap().config.transmit_format = TransmitFormat::Base64Line;
+        let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let sink = EventSink::Test(sender);
+        let task = tokio::spawn(tcp_peer(sink.clone(), session.clone(), server));
+        event(&mut events, "peer-open").await;
+        let template: serde_json::Value =
+            serde_json::from_str(include_str!("../../src/pma8t/template.json")).unwrap();
+        let req: BuildRequest = serde_json::from_value(
+            serde_json::json!({"fields":template["fields"], "variables":template["variables"]}),
+        )
+        .unwrap();
+        let packet = packet::build(&req).unwrap();
+        assert_eq!(packet.bytes.len(), 13944);
+        assert_eq!(packet.bytes[23], 10);
+        let mut reader = BufReader::new(client);
+        let mut replay = vec![];
+        for index in 0..2 {
+            let mut original = packet.bytes.clone();
+            original[35] = index;
+            write_with_spans(&sink, &session, &original, "", Some(&packet.spans))
+                .await
+                .unwrap();
+            let sent = event(&mut events, "tx").await;
+            let mut line = vec![];
+            tokio::time::timeout(Duration::from_secs(3), reader.read_until(b'\n', &mut line))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(line.len(), 18593);
+            assert_eq!(sent.bytes, line);
+            assert_eq!(sent.packet_bytes.as_ref().unwrap(), &original);
+            assert_eq!(sent.spans.as_ref().unwrap().len(), packet.spans.len());
+            assert_eq!(STANDARD.decode(&line[..line.len() - 1]).unwrap(), original);
+            assert_eq!(sent.tx_bytes, (u64::from(index) + 1) * 18593);
+            replay = sent.bytes;
+        }
+        write_wire(&sink, &session, &replay, "", None)
+            .await
+            .unwrap();
+        let sent = event(&mut events, "tx").await;
+        let mut line = vec![];
+        tokio::time::timeout(Duration::from_secs(3), reader.read_until(b'\n', &mut line))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(line, replay);
+        assert!(sent.packet_bytes.is_none());
+        assert!(sent.spans.is_none());
+        assert_eq!(sent.tx_bytes, 3 * 18593);
+        session.cancel.cancel();
+        task.await.unwrap().unwrap();
+    }
+    #[tokio::test]
+    async fn base64_udp_enforces_encoded_size_and_raw_size_limit() {
+        let mut session = make_session("udp", "127.0.0.1".into(), 9980);
+        Arc::get_mut(&mut session).unwrap().config.transmit_format = TransmitFormat::Base64Line;
+        let (sender, _) = tokio::sync::mpsc::unbounded_channel();
+        let sink = EventSink::Test(sender);
+        assert!(write(&sink, &session, &vec![0; 49131], "")
+            .await
+            .unwrap_err()
+            .contains("65507"));
+        assert!(write(&sink, &session, &vec![0; MAX_PACKET + 1], "")
+            .await
+            .unwrap_err()
+            .contains("1 MiB"));
+        assert!(write(&sink, &session, &[], "").await.is_err());
+        assert_eq!(session.tx.load(Ordering::Relaxed), 0);
+    }
+    #[tokio::test]
+    async fn tcp_loopback_framing_reply_broadcast_and_cancel() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (server, _) = listener.accept().await.unwrap();
+        let session = make_session("tcp-server", "127.0.0.1".into(), 0);
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        let sink = EventSink::Test(sender);
+        let task = tokio::spawn(tcp_peer(sink.clone(), session.clone(), server));
+        event(&mut receiver, "peer-open").await;
+        client.write_all(&[0xaa]).await.unwrap();
+        client.write_all(&[1, 13, 10, 3, 13, 10]).await.unwrap();
+        assert_eq!(
+            event(&mut receiver, "rx").await.bytes,
+            vec![0xaa, 1, 13, 10]
+        );
+        let mut reply = [0; 2];
+        tokio::time::timeout(Duration::from_secs(3), client.read_exact(&mut reply))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(reply, [0xbb, 2]);
+        assert_eq!(event(&mut receiver, "rx").await.bytes, vec![3, 13, 10]);
+        write(&sink, &session, &[7, 8], "").await.unwrap();
+        client.read_exact(&mut reply).await.unwrap();
+        assert_eq!(reply, [7, 8]);
+        session.cancel.cancel();
+        tokio::time::timeout(Duration::from_secs(3), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(session.writers.read().await.is_empty());
+        assert!(write(&sink, &session, &[1], "").await.is_err());
+        assert_eq!(session.rx.load(Ordering::Relaxed), 2);
+        assert_eq!(session.tx.load(Ordering::Relaxed), 2);
+    }
+    #[tokio::test]
+    async fn udp_loopback_reply_and_size_limit() {
+        let receiver = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let socket = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+        let session = make_session(
+            "udp",
+            "127.0.0.1".into(),
+            receiver.local_addr().unwrap().port(),
+        );
+        *session.udp.write().await = Some(socket.clone());
+        let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let sink = EventSink::Test(sender);
+        let spans = vec![packet::Span {
+            id: "signal".into(),
+            name: "信号".into(),
+            offset: 0,
+            length: 2,
+            children: vec![],
+            unit_length: None,
+        }];
+        write_with_spans(&sink, &session, &[0xaa, 1], "", Some(&spans))
+            .await
+            .unwrap();
+        let sent = event(&mut events, "tx").await;
+        assert_eq!(sent.bytes, vec![0xaa, 1]);
+        assert_eq!(sent.spans.unwrap()[0].id, "signal");
+        let mut buffer = [0; 16];
+        let (n, source) = receiver.recv_from(&mut buffer).await.unwrap();
+        assert_eq!(&buffer[..n], &[0xaa, 1]);
+        receiver.send_to(&[0xaa, 1], source).await.unwrap();
+        let (n, peer) = socket.recv_from(&mut buffer).await.unwrap();
+        receive(&sink, &session, &peer.to_string(), buffer[..n].to_vec()).await;
+        let (n, _) = receiver.recv_from(&mut buffer).await.unwrap();
+        assert_eq!(&buffer[..n], &[0xbb, 2]);
+        assert_eq!(event(&mut events, "rx").await.bytes, vec![0xaa, 1]);
+        assert!(write(&sink, &session, &vec![0; 65508], "").await.is_err());
+        assert_eq!(session.tx.load(Ordering::Relaxed), 2);
+    }
+    #[test]
+    fn sent_layout_matches_dynamic_packet_bytes() {
+        let request: BuildRequest = serde_json::from_value(serde_json::json!({
+            "fields": [
+                {"id":"seq", "name":"序号", "kind":"string", "value":"${seq}"},
+                {"id":"signal", "name":"信号", "kind":"u16", "value":"4660", "endian":"be"}
+            ]
+        }))
+        .unwrap();
+        let payload = Payload {
+            mode: "builder".into(),
+            value: "".into(),
+            encoding: "utf-8".into(),
+            escape: false,
+            suffix: "0D 0A".into(),
+            packet: request,
+        };
+        let (first, first_spans) = prepared_payload(&payload, 9).unwrap();
+        let (second, second_spans) = prepared_payload(&payload, 1000).unwrap();
+        assert_eq!(first, vec![b'9', 0x12, 0x34, 13, 10]);
+        assert_eq!(first_spans.unwrap()[1].offset, 1);
+        assert_eq!(second, vec![b'1', b'0', b'0', b'0', 0x12, 0x34, 13, 10]);
+        assert_eq!(second_spans.unwrap()[1].offset, 4);
+    }
+    #[test]
+    fn raw_payload_encoding_suffix_and_escape() {
+        let mut p = Payload {
+            mode: "text".into(),
+            value: "Hi\\r\\n".into(),
+            encoding: "utf-8".into(),
+            escape: true,
+            suffix: "00".into(),
+            packet: BuildRequest::default(),
+        };
+        assert_eq!(payload_bytes(&p, 0).unwrap(), b"Hi\r\n\0");
+        p.value = "\\q".into();
+        assert!(payload_bytes(&p, 0).is_err());
+        p.mode = "hex".into();
+        p.value = "AA 55".into();
+        assert_eq!(payload_bytes(&p, 0).unwrap(), vec![0xaa, 0x55, 0]);
+    }
+}

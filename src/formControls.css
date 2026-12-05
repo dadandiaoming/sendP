@@ -1,0 +1,69 @@
+/* Single-line fields share explicit geometry across browser and desktop WebViews. */
+:root {
+  --control-height: 36px;
+  --control-font-size: 12px;
+  --control-padding-inline: 10px;
+}
+:is(
+  input:not(
+    [type="checkbox"],
+    [type="radio"],
+    [type="range"],
+    [type="file"],
+    [type="hidden"],
+    [type="button"],
+    [type="submit"],
+    [type="reset"],
+    [type="image"],
+    [type="color"]
+  ),
+  select:not([multiple]):not([size]),
+  select[size="1"]
+) {
+  box-sizing: border-box;
+  height: var(--control-height);
+  min-height: var(--control-height);
+  padding: 0 var(--control-padding-inline);
+  font-size: var(--control-font-size);
+  line-height: 18px;
+  border-radius: 5px;
+  vertical-align: middle;
+}
+select:not([multiple]):not([size]),
+select[size="1"] {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 30px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position:
+    right 14px center,
+    right 9px center;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+/* Equal grid cells must not fall back to a select's intrinsic option width. */
+:is(
+    .console-form-grid,
+    .form-grid,
+    .point-import-grid,
+    .project-create-form,
+    .address-advanced
+  )
+  label
+  > :is(
+    input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]),
+    select
+  ) {
+  width: 100%;
+  min-width: 0;
+}
+/* Signal value inputs follow their editor width instead of the old fixed 135px. */
+.case-signal-table td .signal-generator-editor input:not([type="checkbox"]) {
+  width: 100%;
+  min-width: 0;
+}
+.signal-generator-editor > select {
+  width: 100%;
+}

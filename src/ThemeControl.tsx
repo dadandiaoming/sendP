@@ -1,0 +1,53 @@
+import { Moon, Sun } from "lucide-react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
+import { resolvedTheme, useTheme } from "./theme";
+import { Button } from "@/components/ui/button";
+
+function subscribeSystemTheme(update: () => void) {
+  const media = matchMedia("(prefers-color-scheme: dark)");
+  media.addEventListener("change", update);
+  return () => media.removeEventListener("change", update);
+}
+const systemDark = () => matchMedia("(prefers-color-scheme: dark)").matches;
+
+export default function ThemeControl() {
+  const { mode, change } = useTheme();
+  const prefersDark = useSyncExternalStore(
+    subscribeSystemTheme,
+    systemDark,
+    () => false,
+  );
+  const dark = resolvedTheme(mode, prefersDark) === "dark";
+  const pending = useRef<"light" | "dark" | null>(null);
+  useEffect(() => {
+    pending.current = null;
+  }, [dark]);
+  const action = dark ? "切换到白天模式" : "切换到暗黑模式";
+  const Icon = dark ? Moon : Sun;
+  return (
+    <div className="theme-control">
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="h-9 w-9 p-0"
+        aria-label={action}
+        title={action}
+        onClick={(event) => {
+          const rect = event.currentTarget.getBoundingClientRect();
+          const next =
+            (pending.current ?? (dark ? "dark" : "light")) === "dark"
+              ? "light"
+              : "dark";
+          pending.current = next;
+          change(next, {
+            x: rect.left + rect.width / 2,
+            y: rect.top + rect.height / 2,
+          });
+        }}
+      >
+        <Icon className="size-[18px]" aria-hidden="true" />
+      </Button>
+    </div>
+  );
+}
