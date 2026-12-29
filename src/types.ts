@@ -376,7 +376,10 @@ function validateFields(v: unknown, depth = 0): asserts v is Field[] {
     validateFields(f.children, depth + 1);
   }
 }
-export function validateTemplate(v: unknown): asserts v is Template {
+export function validateTemplate(
+  v: unknown,
+  options: { allowMissingPayload?: boolean } = {},
+): asserts v is Template {
   if (
     !object(v) ||
     typeof v.id !== "string" ||
@@ -393,21 +396,25 @@ export function validateTemplate(v: unknown): asserts v is Template {
   if (v.signalTable !== undefined) {
     validatePointSource(v.signalTable);
     if (
-      !Array.isArray(v.fields) ||
-      !v.fields.some(
-        (f: unknown) =>
-          typeof f === "object" &&
-          f !== null &&
-          "id" in f &&
-          f.id === (v.signalTable as PointTableSource).fieldId,
-      )
+      !options.allowMissingPayload &&
+      (!Array.isArray(v.fields) ||
+        !v.fields.some(
+          (f: unknown) =>
+            typeof f === "object" &&
+            f !== null &&
+            "id" in f &&
+            f.id === (v.signalTable as PointTableSource).fieldId,
+        ))
     )
       throw new Error("点表载荷字段不存在。");
   }
   assertTemplateMode(v as Template);
   validateFields(v.fields);
 }
-export function validateWorkspace(v: unknown): asserts v is Workspace {
+export function validateWorkspace(
+  v: unknown,
+  options: { allowDraftTemplates?: boolean } = {},
+): asserts v is Workspace {
   if (
     !object(v) ||
     v.version !== 1 ||
@@ -419,7 +426,8 @@ export function validateWorkspace(v: unknown): asserts v is Workspace {
     v.connections.length > 100
   )
     throw new Error("工作区格式无效");
-  for (const t of v.templates) validateTemplate(t);
+  for (const t of v.templates)
+    validateTemplate(t, { allowMissingPayload: options.allowDraftTemplates });
   if (v.projects !== undefined) validateProjects(v.projects);
   for (const c of v.connections) {
     if (
@@ -490,7 +498,16 @@ export function loadWorkspace(): { workspace: Workspace; warning: string } {
     const raw = localStorage.getItem("sendp.workspace.v1");
     if (!raw) return { workspace: initialWorkspace(), warning: "" };
     const v: unknown = JSON.parse(raw);
-    validateWorkspace(v);
+    validateWorkspace(v, { allowDraftTemplates: true });
+    try {
+      localStorage.setItem("sendp.workspace.v1.backup-before-load", raw);
+    } catch {
+      return {
+        workspace: v,
+        warning:
+          "原有项目已加载，但配置备份失败，已暂停自动保存以保护原始数据，请先导出工作区。",
+      };
+    }
     v.templates = v.templates.map(migratePma8tTemplate);
     if (
       !v.templates.some((template) => template.id === pma8tTemplate.id) &&
@@ -498,11 +515,10 @@ export function loadWorkspace(): { workspace: Workspace; warning: string } {
     )
       v.templates.push(createPma8tTemplate());
     return { workspace: v, warning: "" };
-  } catch {
+  } catch (error) {
     return {
       workspace: initialWorkspace(),
-      warning:
-        "本地配置损坏，已加载默认配置。原始数据保留在 sendp.workspace.v1，请先导出或修复。",
+      warning: `本地配置暂时无法加载：${String(error)}。原始数据保留在 sendp.workspace.v1，已暂停自动保存，未删除任何项目。`,
     };
   }
 }

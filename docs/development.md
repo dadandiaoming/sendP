@@ -570,3 +570,7 @@ Impeccable的concept-seed启动已尝试，但所需engine 0.1.5未安装且无�
 6. `src-tauri/src/generator.rs` 在组包前对每个 `timeline` 目标计算本帧的值，布尔位只修改相应位。线性变化在末尾保留一个发送周期的目标值。随后沿用原有长度、校验和传输封装逻辑。预览使用相同的组包命令，不调用连接或发送命令。
 
 本地执行 `npm test` 与 `cargo test --manifest-path src-tauri/Cargo.toml --offline`。有对应原始全量表时，将 `SENDP_POINT_WORKBOOK` 指向与 `src/pma8t/summary.json` 校验值匹配的文件，加上 `-- --include-ignored` 运行真实工作簿对照测试。
+
+## 工作区恢复保护
+
+加载本地工作区时允许点表绑定暂时缺少载荷字段的草稿，完整保留模板、项目、地址、用例及点表来源；发送就绪检查仍执行严格验证。成功加载后先保存 sendp.workspace.v1.backup-before-load，再允许自动保存。不可解析配置继续保留原始 key，并暂停自动保存，显示具体校验原因；界面不再提供使用默认配置覆盖原数据的快捷入口。备份失败时也保留可读取的项目并暂停保存。

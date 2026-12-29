@@ -1044,16 +1044,6 @@ export default function App() {
           {notice && (
             <div className="notice" role="status">
               {notice}
-              {saveBlocked && (
-                <button
-                  onClick={() => {
-                    setSaveBlocked(false);
-                    setNotice("已启用自动保存");
-                  }}
-                >
-                  使用当前配置覆盖
-                </button>
-              )}
               <button
                 className="icon-btn"
                 aria-label="关闭通知"
