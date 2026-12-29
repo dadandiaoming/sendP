@@ -120,7 +120,6 @@ export default function NifiDecoder({
   const workbook = useRef<number[]>([]);
   const excelInput = useRef<HTMLInputElement>(null);
   const packetInput = useRef<HTMLInputElement>(null);
-  const hexPanel = useRef<HTMLElement>(null);
   const [sources, setSources] = useState<NifiSource[]>([]);
   const [packetPage, setPacketPage] = useState(0);
   const [packetSerialFilter, setPacketSerialFilter] = useState("all");
@@ -151,6 +150,7 @@ export default function NifiDecoder({
   const [resultPage, setResultPage] = useState(0);
   const [selected, setSelected] = useState<NifiBatchResult>();
   const [hexPage, setHexPage] = useState(0);
+  const [detailOpen, setDetailOpen] = useState(false);
   const [missingDialog, setMissingDialog] = useState(false);
   const activeSignals = catalog?.signals ?? projectSignals;
   useEffect(() => {
@@ -173,6 +173,8 @@ export default function NifiDecoder({
     setResults([]);
     setVids([]);
     setSelected(undefined);
+    setDetailOpen(false);
+    setMissingDialog(false);
     setSerialFilter("all");
     setResultPage(0);
   }
@@ -373,7 +375,8 @@ export default function NifiDecoder({
       const first = next.find((r) => r.status === "ok");
       setSelected(first);
       setHexPage(Math.floor((first?.offset ?? 0) / hexPageSize));
-      setMissingDialog(next.some((r) => r.status === "absent"));
+      setDetailOpen(Boolean(first));
+      setMissingDialog(!first && next.some((r) => r.status === "absent"));
     } catch (e) {
       clearResults();
       setError(String(e));
@@ -1045,12 +1048,7 @@ export default function NifiDecoder({
                               onClick={() => {
                                 setSelected(r);
                                 setHexPage(Math.floor(r.offset! / hexPageSize));
-                                requestAnimationFrame(() =>
-                                  hexPanel.current?.scrollIntoView({
-                                    block: "start",
-                                    behavior: "smooth",
-                                  }),
-                                );
+                                setDetailOpen(true);
                               }}
                               aria-label={`定位 ${r.vid} 在 ${r.fileName} 的十六进制位置`}
                             >
@@ -1101,162 +1099,180 @@ export default function NifiDecoder({
             </div>
           </section>
           {selected && frame && (
-            <section
-              className="panel nifi-section"
-              ref={hexPanel}
-              aria-labelledby="nifi-hex-title"
-            >
-              <div className="panel-heading">
-                <h2 id="nifi-hex-title">原始十六进制 · {selected.vid}</h2>
-                <span>{frame.bytes.length} B</span>
-              </div>
-              <p className="nifi-file-name">
-                {selected.fileName} · 第 {selected.frameIndex + 1} 包 · 帧序列号{" "}
-                {frame.frameSerialId}（包 ID {frame.packageId}） ·{" "}
-                {frame.timestamp} · 车号 {frame.train} · 项目{" "}
-                {frame.projectCode}
-              </p>
-              <CaptureDetails frame={frame} />
-              <p>
-                解析值 <strong>{selected.value}</strong> · 整包偏移{" "}
-                {selected.offset}（0x
-                {selected.offset!.toString(16).toUpperCase()}）
-                {!frame.capture && (
-                  <> · 文件字节偏移 {frame.fileOffset + selected.offset!}</>
-                )}{" "}
-                · {selected.signal?.kind} ·{" "}
-                {selected.signal?.endian === "le" ? "小端 LE" : "大端 BE"}
-              </p>
-              {frame.capture && (
-                <div className="nifi-capture-locations">
-                  <p>
-                    {frame.capture.encoding === "base64"
-                      ? "目标值对应的 Base64 编码范围（包含完整编码组）"
-                      : "目标值在 PCAP 文件中的原始字节位置"}
-                    ：
+            <Dialog open={detailOpen} onOpenChange={setDetailOpen}>
+              <DialogContent className="nifi-detail-dialog">
+                <DialogHeader className="nifi-detail-header">
+                  <DialogTitle>解析详情 · {selected.vid}</DialogTitle>
+                  <DialogDescription>
+                    原始十六进制 · {frame.bytes.length} B ·
+                    黄色高亮为目标信号位置
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="nifi-detail-body">
+                  {absentCount > 0 && (
+                    <p className="nifi-detail-notice" role="status">
+                      本次查询有 {absentCount}{" "}
+                      条信号不在对应包里面，请在结果列表查看各项提示。
+                    </p>
+                  )}
+                  <p className="nifi-file-name">
+                    {selected.fileName} · 第 {selected.frameIndex + 1} 包 ·
+                    帧序列号 {frame.frameSerialId}（包 ID {frame.packageId}） ·{" "}
+                    {frame.timestamp} · 车号 {frame.train} · 项目{" "}
+                    {frame.projectCode}
                   </p>
-                  <ul>
-                    {captureLocations(
-                      frame,
-                      selected.offset!,
-                      selected.width!,
-                    ).map((range, i) => (
-                      <li key={i}>
-                        抓包 #{range.packetNumber} · 文件偏移 {range.fileOffset}
-                        （0x{range.fileOffset.toString(16).toUpperCase()}） ·{" "}
-                        {range.length} 字节
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              {selected.signal?.kind === "BOOLEAN1" &&
-                selectedByte !== undefined && (
-                  <div className="nifi-bits" aria-label="目标字节的位高亮">
-                    <code>{byteHex(selectedByte)}</code>
-                    {Array.from({ length: 8 }, (_, i) => 7 - i).map((bit) => (
-                      <span
-                        key={bit}
-                        data-active={bit === selected.signal?.bit}
-                      >
-                        <small>bit {bit}</small>
-                        {(selectedByte >> bit) & 1}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              {frame.timeError && (
-                <p role="alert">{frame.timeError}，无法确定该包的报文时间。</p>
-              )}
-              <div className="nifi-hex" aria-label="原始报文十六进制高亮">
-                <div className="nifi-hex-row nifi-hex-header">
-                  <span>OFFSET</span>
-                  {Array.from({ length: 16 }, (_, i) => (
-                    <span key={i}>{byteHex(i)}</span>
-                  ))}
-                </div>
-                {Array.from(
-                  {
-                    length: Math.ceil(
-                      Math.min(hexPageSize, frame.bytes.length - hexStart) / 16,
-                    ),
-                  },
-                  (_, row) => {
-                    const start = hexStart + row * 16;
-                    return (
-                      <div className="nifi-hex-row" key={start}>
-                        <span>
-                          {start.toString(16).padStart(6, "0").toUpperCase()}
-                        </span>
-                        {Array.from(
-                          frame.bytes.subarray(
-                            start,
-                            Math.min(start + 16, hexStart + hexPageSize),
+                  <CaptureDetails frame={frame} />
+                  <p>
+                    解析值 <strong>{selected.value}</strong> · 整包偏移{" "}
+                    {selected.offset}（0x
+                    {selected.offset!.toString(16).toUpperCase()}）
+                    {!frame.capture && (
+                      <> · 文件字节偏移 {frame.fileOffset + selected.offset!}</>
+                    )}{" "}
+                    · {selected.signal?.kind} ·{" "}
+                    {selected.signal?.endian === "le" ? "小端 LE" : "大端 BE"}
+                  </p>
+                  {frame.capture && (
+                    <div className="nifi-capture-locations">
+                      <p>
+                        {frame.capture.encoding === "base64"
+                          ? "目标值对应的 Base64 编码范围（包含完整编码组）"
+                          : "目标值在 PCAP 文件中的原始字节位置"}
+                        ：
+                      </p>
+                      <ul>
+                        {captureLocations(
+                          frame,
+                          selected.offset!,
+                          selected.width!,
+                        ).map((range, i) => (
+                          <li key={i}>
+                            抓包 #{range.packetNumber} · 文件偏移{" "}
+                            {range.fileOffset}
+                            （0x{range.fileOffset.toString(16).toUpperCase()}）
+                            · {range.length} 字节
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {selected.signal?.kind === "BOOLEAN1" &&
+                    selectedByte !== undefined && (
+                      <div className="nifi-bits" aria-label="目标字节的位高亮">
+                        <code>{byteHex(selectedByte)}</code>
+                        {Array.from({ length: 8 }, (_, i) => 7 - i).map(
+                          (bit) => (
+                            <span
+                              key={bit}
+                              data-active={bit === selected.signal?.bit}
+                            >
+                              <small>bit {bit}</small>
+                              {(selectedByte >> bit) & 1}
+                            </span>
                           ),
-                          (byte, i) => {
-                            const offset = start + i,
-                              active =
-                                offset >= selected.offset! &&
-                                offset < selected.offset! + selected.width!;
-                            return (
-                              <span
-                                key={offset}
-                                data-highlighted={active}
-                                title={
-                                  frame.capture
-                                    ? `整包偏移 ${offset} / ${captureLocations(
-                                        frame,
-                                        offset,
-                                        1,
-                                      )
-                                        .map(
-                                          (range) =>
-                                            `抓包 #${range.packetNumber} 文件偏移 ${range.fileOffset}`,
-                                        )
-                                        .join("；")}`
-                                    : `整包偏移 ${offset} / 文件偏移 ${frame.fileOffset + offset}`
-                                }
-                              >
-                                {active ? (
-                                  <mark>{byteHex(byte)}</mark>
-                                ) : (
-                                  byteHex(byte)
-                                )}
-                              </span>
-                            );
-                          },
                         )}
                       </div>
-                    );
-                  },
-                )}
-              </div>
-              <div className="nifi-toolbar">
-                <Button
-                  variant="outline"
-                  disabled={hexPage === 0}
-                  onClick={() => setHexPage((p) => p - 1)}
-                >
-                  前 256 字节
-                </Button>
-                <span>
-                  {hexStart}–
-                  {Math.min(frame.bytes.length, hexStart + hexPageSize) - 1}
-                </span>
-                <Button
-                  variant="outline"
-                  disabled={hexStart + hexPageSize >= frame.bytes.length}
-                  onClick={() => setHexPage((p) => p + 1)}
-                >
-                  后 256 字节
-                </Button>
-              </div>
-              <p className="help-text">
-                黄色标记为目标信号占用的原始字节。布尔信号另显示目标 bit；偏移从
-                0 起，原始文件偏移指解码后的字节流；PCAP
-                另列真实抓包文件位置，跨 TCP 段时会显示多段。
-              </p>
-            </section>
+                    )}
+                  {frame.timeError && (
+                    <p role="alert">
+                      {frame.timeError}，无法确定该包的报文时间。
+                    </p>
+                  )}
+                  <div className="nifi-hex" aria-label="原始报文十六进制高亮">
+                    <div className="nifi-hex-row nifi-hex-header">
+                      <span>OFFSET</span>
+                      {Array.from({ length: 16 }, (_, i) => (
+                        <span key={i}>{byteHex(i)}</span>
+                      ))}
+                    </div>
+                    {Array.from(
+                      {
+                        length: Math.ceil(
+                          Math.min(hexPageSize, frame.bytes.length - hexStart) /
+                            16,
+                        ),
+                      },
+                      (_, row) => {
+                        const start = hexStart + row * 16;
+                        return (
+                          <div className="nifi-hex-row" key={start}>
+                            <span>
+                              {start
+                                .toString(16)
+                                .padStart(6, "0")
+                                .toUpperCase()}
+                            </span>
+                            {Array.from(
+                              frame.bytes.subarray(
+                                start,
+                                Math.min(start + 16, hexStart + hexPageSize),
+                              ),
+                              (byte, i) => {
+                                const offset = start + i,
+                                  active =
+                                    offset >= selected.offset! &&
+                                    offset < selected.offset! + selected.width!;
+                                return (
+                                  <span
+                                    key={offset}
+                                    data-highlighted={active}
+                                    title={
+                                      frame.capture
+                                        ? `整包偏移 ${offset} / ${captureLocations(
+                                            frame,
+                                            offset,
+                                            1,
+                                          )
+                                            .map(
+                                              (range) =>
+                                                `抓包 #${range.packetNumber} 文件偏移 ${range.fileOffset}`,
+                                            )
+                                            .join("；")}`
+                                        : `整包偏移 ${offset} / 文件偏移 ${frame.fileOffset + offset}`
+                                    }
+                                  >
+                                    {active ? (
+                                      <mark>{byteHex(byte)}</mark>
+                                    ) : (
+                                      byteHex(byte)
+                                    )}
+                                  </span>
+                                );
+                              },
+                            )}
+                          </div>
+                        );
+                      },
+                    )}
+                  </div>
+                  <div className="nifi-toolbar">
+                    <Button
+                      variant="outline"
+                      disabled={hexPage === 0}
+                      onClick={() => setHexPage((p) => p - 1)}
+                    >
+                      前 256 字节
+                    </Button>
+                    <span>
+                      {hexStart}–
+                      {Math.min(frame.bytes.length, hexStart + hexPageSize) - 1}
+                    </span>
+                    <Button
+                      variant="outline"
+                      disabled={hexStart + hexPageSize >= frame.bytes.length}
+                      onClick={() => setHexPage((p) => p + 1)}
+                    >
+                      后 256 字节
+                    </Button>
+                  </div>
+                  <p className="help-text">
+                    黄色标记为目标信号占用的原始字节。布尔信号另显示目标
+                    bit；偏移从 0 起，原始文件偏移指解码后的字节流；PCAP
+                    另列真实抓包文件位置，跨 TCP 段时会显示多段。
+                  </p>
+                </div>
+              </DialogContent>
+            </Dialog>
           )}
         </>
       )}

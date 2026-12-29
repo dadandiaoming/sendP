@@ -201,3 +201,60 @@
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+
+.nifi-detail-dialog {
+  width: calc(100vw - 40px);
+  max-width: 1040px;
+  max-height: calc(100dvh - 48px);
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  grid-template-rows: auto minmax(0, 1fr);
+  background: var(--bg);
+  color: var(--ink);
+}
+.nifi-detail-header {
+  padding: 22px 52px 18px 24px;
+  border-bottom: 1px solid var(--border);
+}
+.nifi-detail-header [data-slot="dialog-title"] {
+  font-size: 20px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.nifi-detail-body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 20px 24px;
+  display: grid;
+  gap: 16px;
+}
+.nifi-detail-body p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.nifi-detail-body .nifi-file-name {
+  font-weight: 600;
+  line-height: 1.7;
+}
+.nifi-detail-notice {
+  padding: 10px 12px;
+  background: var(--accent-soft);
+  border-radius: 6px;
+}
+.nifi-detail-body .nifi-hex {
+  min-width: 0;
+}
+@media (max-width: 700px) {
+  .nifi-detail-dialog {
+    width: calc(100vw - 24px);
+    max-height: calc(100dvh - 24px);
+  }
+  .nifi-detail-header {
+    padding: 18px 44px 14px 16px;
+  }
+  .nifi-detail-body {
+    padding: 16px;
+  }
+}
