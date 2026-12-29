@@ -61,6 +61,24 @@ jobs:
           releaseDraft: true
           prerelease: false
           args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+      - name: Verify macOS bundle and updater archive signatures
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          BUILD_TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          BUNDLE="src-tauri/target/$BUILD_TARGET/release/bundle/macos/SendP.app"
+          test -s "$BUNDLE/Contents/_CodeSignature/CodeResources"
+          codesign --verify --deep --strict --verbose=2 "$BUNDLE"
+          ARCHIVE="src-tauri/target/$BUILD_TARGET/release/bundle/macos/SendP.app.tar.gz"
+          test -f "$ARCHIVE"
+          mkdir -p "$RUNNER_TEMP/sendp-signature-check"
+          tar -xzf "$ARCHIVE" -C "$RUNNER_TEMP/sendp-signature-check"
+          RESTORED=$(find "$RUNNER_TEMP/sendp-signature-check" -maxdepth 2 -name SendP.app -type d -print -quit)
+          test -n "$RESTORED"
+          test -s "$RESTORED/Contents/_CodeSignature/CodeResources"
+          codesign --verify --deep --strict --verbose=2 "$RESTORED"
   publish:
     needs: release
     runs-on: ubuntu-latest
