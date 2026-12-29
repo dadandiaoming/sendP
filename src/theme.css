@@ -495,3 +495,30 @@ body {
 .page-scene {
   transform-origin: 50% 120px;
 }
+
+.point-bit-warnings {
+  margin: 16px 0;
+  padding: 16px;
+  border: 1px solid var(--rx-ink);
+  border-radius: 8px;
+  background: var(--warning-soft);
+  color: var(--ink);
+}
+.point-bit-warnings h4 {
+  margin: 0 0 8px;
+  color: var(--rx-ink);
+}
+.point-bit-warnings p {
+  font-size: 12px;
+  line-height: 1.8;
+}
+.point-bit-warnings .point-preview {
+  max-height: 320px;
+  overflow: auto;
+}
+.point-bit-warnings table {
+  min-width: 760px;
+}
+.point-bit-warnings td {
+  white-space: nowrap;
+}

@@ -24,6 +24,22 @@ export type SendHistoryEntry = HistoryMeta & {
   wireBase64: string;
   wireLength: number;
 };
+// Entries are immutable snapshots. With dozens of train sessions, serializing
+// every other train's last frame again on each write stalls the UI.
+const entrySizes = new WeakMap<SendHistoryEntry, number>();
+// Each active case target owns a unique, immutable payload. Retain just its
+// counters when a large fleet rotates a row out of the bounded history.
+export type LiveWrites = WeakMap<
+  Payload,
+  Pick<SendHistoryEntry, "id" | "firstTime" | "time" | "writes">
+>;
+function estimatedSize(entry: SendHistoryEntry) {
+  const cached = entrySizes.get(entry);
+  if (cached !== undefined) return cached;
+  const bytes = JSON.stringify(entry).length * 2;
+  entrySizes.set(entry, bytes);
+  return bytes;
+}
 export function bytesBase64(bytes: readonly number[] | Uint8Array): string {
   let text = "";
   for (let i = 0; i < bytes.length; i += 8192)
@@ -46,31 +62,42 @@ export function appendHistory(
   meta: HistoryMeta,
   event: NetworkEvent,
   count = 1,
+  live?: LiveWrites,
 ): SendHistoryEntry[] {
   if (event.kind !== "tx" || !event.bytes.length) return entries;
   const previous = entries.find((e) => e.id === meta.id);
-  if (previous && event.timestamp < previous.time) return entries;
+  const cached = meta.payload && live?.get(meta.payload);
+  const prior = previous ?? (cached?.id === meta.id ? cached : undefined);
+  if (prior && event.timestamp < prior.time) return entries;
   const next: SendHistoryEntry = {
     ...meta,
     payload:
       previous?.payload ??
       (meta.payload ? structuredClone(meta.payload) : undefined),
-    firstTime: previous?.firstTime ?? event.timestamp,
+    firstTime: prior?.firstTime ?? event.timestamp,
     time: event.timestamp,
-    writes: (previous?.writes ?? 0) + count,
+    writes: (prior?.writes ?? 0) + count,
     wireBase64: bytesBase64(event.bytes),
     wireLength: event.bytes.length,
   };
-  if (JSON.stringify(next).length * 2 > HISTORY_BUDGET) delete next.payload;
+  if (meta.payload && live) {
+    const { id, firstTime, time, writes } = next;
+    live.set(meta.payload, { id, firstTime, time, writes });
+  }
+  if (estimatedSize(next) + 4 > HISTORY_BUDGET) {
+    delete next.payload;
+    entrySizes.delete(next);
+  }
   const result = [next, ...entries.filter((e) => e.id !== next.id)]
     .sort((a, b) => b.time - a.time)
     .slice(0, 50);
   // JSON storage budget is conservatively measured as UTF-16, matching localStorage strings.
-  while (
-    result.length > 1 &&
-    JSON.stringify(result).length * 2 > HISTORY_BUDGET
-  )
-    result.pop();
+  let size =
+    4 +
+    2 * (result.length - 1) +
+    result.reduce((n, row) => n + estimatedSize(row), 0);
+  while (result.length > 1 && size > HISTORY_BUDGET)
+    size -= estimatedSize(result.pop()!) + 2;
   return result;
 }
 export function readHistory(text: string | null): SendHistoryEntry[] {

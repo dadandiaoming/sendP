@@ -1,3 +1,4 @@
+import SignalBitOffsetWarnings from "./SignalBitOffsetWarnings";
 import { useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { FileSpreadsheet, Upload } from "lucide-react";
@@ -55,7 +56,6 @@ export default function SignalTableImport({
           (template.profile === "pma8t-v08" ? 13904 : ""),
       ),
     ),
-    [fallback, setFallback] = useState(true),
     [projectFilter, setProjectFilter] = useState(""),
     [packageFilter, setPackageFilter] = useState("");
   const [fieldId, setFieldId] = useState(
@@ -137,7 +137,7 @@ export default function SignalTableImport({
             relativeOffsets: relative,
             endian,
             payloadLength: length === "" ? null : Number(length),
-            fallbackDefaults: fallback,
+            fallbackDefaults: true,
             projectFilter,
             packageFilter,
           },
@@ -504,14 +504,10 @@ export default function SignalTableImport({
                 />
               </label>
             </div>
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={fallback}
-                onChange={(e) => setFallback(e.target.checked)}
-              />
-              空白、文本或越界默认值按0处理，并在结果中提示
-            </label>
+            <p className="help-text">
+              默认值不计为导入错误：空白、格式不符或超出类型范围的默认值自动按 0
+              处理；默认位值冲突也按 0 处理并在表格中提示。
+            </p>
             <p className="help-text">
               自动长度只覆盖最后一个信号；帧末尾有预留区时请指定完整载荷长度。只导入信号和默认载荷，项目号、帧序号、长度范围及
               CRC 请在下方报文结构中核对；不同包 ID 具有独立布局时请先筛选分包。
@@ -538,8 +534,19 @@ export default function SignalTableImport({
             跳过 {report.skippedRows} 行 · {report.warningCount} 条提示 ·{" "}
             {report.errorCount} 个错误
           </p>
+          <SignalBitOffsetWarnings
+            warnings={report.bitOffsetWarnings ?? []}
+            file={file}
+            sheet={sheet}
+          />
           <SignalImportConflicts
             conflicts={report.locationConflicts}
+            file={file}
+            sheet={sheet}
+          />
+          <SignalImportConflicts
+            conflicts={report.defaultValueConflicts ?? []}
+            category="default"
             file={file}
             sheet={sheet}
           />
@@ -560,7 +567,7 @@ export default function SignalTableImport({
           )}
           {!!report.warningCount && (
             <details>
-              <summary>默认值提示（显示前100条）</summary>
+              <summary>导入提示（含默认值、位偏移，显示前100条）</summary>
               <ul>
                 {report.warnings.map((e, i) => (
                   <li key={i}>{e}</li>

@@ -2,6 +2,7 @@ import { templateMode, field } from "./types";
 import type { Workspace, Template } from "./types";
 import type { PointTable } from "./pointTables";
 import type { CaseSignal, Project, SendCase } from "./projectModel";
+import { remapScenario } from "./simulation";
 export type SheetPreview = {
   name: string;
   rows: number;
@@ -77,12 +78,15 @@ export type PointImportReport = {
   payloadLength: number;
   warnings: string[];
   warningCount: number;
+  bitOffsetWarnings?: BitOffsetWarning[];
   errors: string[];
   errorCount: number;
   skippedRows: number;
   locationConflicts: LocationConflict[];
+  defaultValueConflicts?: LocationConflict[];
 };
 export type LocationConflict = {
+  byteOnly?: boolean;
   packageId: string;
   byteOffset: number;
   bitOffset: number;
@@ -92,6 +96,8 @@ export type LocationConflict = {
     name: string;
     kind: string;
     defaultValue: string;
+    rawBitOffset?: string;
+    packageId?: string;
   }[];
 };
 export function migratePointCases(
@@ -104,6 +110,7 @@ export function migratePointCases(
   let retained = 0,
     removed = 0;
   const migrated = cases.map((item) => {
+    const keys = new Map<string, string>();
     const signals: SendCase["signals"] = {},
       generators: NonNullable<SendCase["generators"]> = {};
     for (const [key, value] of Object.entries(item.signals)) {
@@ -111,12 +118,20 @@ export function migratePointCases(
         after = before?.pma && next.get(before.pma.id);
       if (after && before?.kind === after.kind) {
         const target = `point:${after.id}`;
+        keys.set(key, target);
         signals[target] = value;
         if (item.generators?.[key]) generators[target] = item.generators[key];
         retained++;
       } else removed++;
     }
-    return { ...item, signals, generators };
+    return {
+      ...item,
+      signals,
+      generators,
+      ...(item.scenario
+        ? { scenario: remapScenario(item.scenario, keys) }
+        : {}),
+    };
   });
   return { cases: migrated, retained, removed };
 }
@@ -215,7 +230,19 @@ export function removePointSignals(
       delete signals[key];
       delete generators[key];
     }
-    return { ...item, signals, ...(item.generators ? { generators } : {}) };
+    return {
+      ...item,
+      signals,
+      ...(item.generators ? { generators } : {}),
+      ...(item.scenario
+        ? {
+            scenario: remapScenario(
+              item.scenario,
+              new Map(Object.keys(signals).map((key) => [key, key])),
+            ),
+          }
+        : {}),
+    };
   });
   const workspace: Workspace = {
     ...ws,
@@ -239,3 +266,13 @@ export function removePointSignals(
     removedOverrides,
   };
 }
+
+export type BitOffsetWarning = {
+  row: number;
+  vid: string;
+  name: string;
+  kind: string;
+  packageId: string;
+  byteOffset: number;
+  bitOffset: number;
+};

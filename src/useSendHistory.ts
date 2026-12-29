@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { NetworkEvent } from "./types";
 import { appendHistory, HISTORY_KEY, readHistory } from "./sendHistory";
-import type { HistoryMeta, SendHistoryEntry } from "./sendHistory";
+import type { HistoryMeta, SendHistoryEntry, LiveWrites } from "./sendHistory";
 export function useSendHistory() {
   const [initial] = useState(() => {
     try {
@@ -23,6 +23,7 @@ export function useSendHistory() {
   const [entries, setEntries] = useState(initial.entries);
   const [warning, setWarning] = useState(initial.warning);
   const current = useRef(entries);
+  const live = useRef(new Map<string, LiveWrites>());
   const pending = useRef(
     new Map<
       string,
@@ -44,8 +45,15 @@ export function useSendHistory() {
   function flush() {
     if (!pending.current.size) return;
     let next = current.current;
-    for (const item of pending.current.values())
-      next = appendHistory(next, item.meta, item.event, item.count);
+    for (const item of pending.current.values()) {
+      const { projectId } = item.meta;
+      let counts = live.current.get(projectId);
+      if (!counts) {
+        counts = new WeakMap();
+        live.current.set(projectId, counts);
+      }
+      next = appendHistory(next, item.meta, item.event, item.count, counts);
+    }
     pending.current.clear();
     current.current = next;
     setEntries(next);
@@ -75,6 +83,7 @@ export function useSendHistory() {
     },
     clear(projectId: string) {
       flush();
+      live.current.delete(projectId);
       const next = current.current.filter((e) => e.projectId !== projectId);
       current.current = next;
       setEntries(next);

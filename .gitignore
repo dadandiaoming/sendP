@@ -28,6 +28,7 @@ __pycache__/
 
 # Build output and packaged applications
 target/
+.tooling/
 coverage/
 *.app/
 *.dmg
@@ -36,3 +37,8 @@ coverage/
 *.deb
 *.rpm
 *.AppImage
+
+# Application updater signing keys (public key is embedded in config)
+.local-signing/
+*.key
+*.key.pub

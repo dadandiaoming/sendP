@@ -534,8 +534,8 @@
 }
 .case-config .panel-heading,
 .case-run-summary .panel-heading {
-  padding-left: 0;
-  padding-right: 0;
+  margin-inline: -18px;
+  padding-inline: 18px;
 }
 .case-save-actions {
   flex-wrap: wrap;

@@ -10,6 +10,7 @@
 @import "./encodingTools.css" layer(base);
 @import "./engineeringUI.css" layer(base);
 @import "./consoleDashboard.css" layer(base);
+@import "./simulation.css" layer(base);
 
 @custom-variant dark (&:is(.dark *));
 

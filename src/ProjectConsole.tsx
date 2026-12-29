@@ -1,9 +1,13 @@
+import CaseSimulation, { scheduleStamp, trainLabel } from "./CaseSimulation";
+import { targetKey, targetName } from "./caseRunner";
+import { validateFleetTargets, remapScenario } from "./simulation";
+import { CalendarClock } from "lucide-react";
 import { usePointCatalog } from "./usePointCatalog";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import SignalGeneratorEditor from "./SignalGeneratorEditor";
 import { generatorLabel } from "./signalGenerators";
-import type { Packet } from "./types";
-import { useEffect, useMemo, useRef, useState } from "react";
+import GenerationPreview from "./GenerationPreview";
+import { useEffect, useMemo, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import {
   Settings2,
@@ -94,15 +98,6 @@ export default function ProjectConsole({
   } | null>(null);
   const [jsonStatus, setJsonStatus] = useState("");
   const [draft, setDraft] = useState<SendCase | null>(null);
-  const [generationPreview, setGenerationPreview] = useState<
-    { name: string; values: string[] }[]
-  >([]);
-  const [previewing, setPreviewing] = useState(false);
-  const previewEpoch = useRef(0);
-  useEffect(() => {
-    ++previewEpoch.current;
-    setGenerationPreview([]);
-  }, [draft]);
   const projectTemplate = ws.templates.find(
     (t) => t.id === projects[0]?.templateId,
   );
@@ -110,6 +105,12 @@ export default function ProjectConsole({
   const metadata = catalog.signals;
   const loadError = catalog.error;
   const [error, setError] = useState("");
+  useEffect(() => {
+    if (error)
+      document
+        .querySelector(".project-console .console-error")
+        ?.scrollIntoView({ block: "nearest" });
+  }, [error]);
   const [statusFilter, setStatusFilter] = useState("");
   const [query, setQuery] = useState("");
   const [checked, setChecked] = useState<string[]>([]);
@@ -144,6 +145,7 @@ export default function ProjectConsole({
       project,
       item,
       key: caseKey(project.id, item.id),
+      plan: runtime.schedules[caseKey(project.id, item.id)],
       run: runtime.runs[caseKey(project.id, item.id)],
     })),
   );
@@ -153,8 +155,10 @@ export default function ProjectConsole({
       (!statusFilter ||
         (statusFilter === "active"
           ? isCaseActive(row.run)
-          : statusOf(row.run) === statusFilter)) &&
-      `${row.project.name} ${row.item.name}`
+          : row.plan && !isCaseActive(row.run)
+            ? statusFilter === "scheduled"
+            : statusOf(row.run) === statusFilter)) &&
+      `${row.project.name} ${row.item.name} ${row.item.fleet?.numbers ?? ""}`
         .toLowerCase()
         .includes(query.toLowerCase()),
   );
@@ -179,9 +183,12 @@ export default function ProjectConsole({
   const run = detail
     ? runtime.runs[caseKey(detail.projectId, detail.caseId)]
     : undefined;
-  const locked = isCaseActive(run);
+  const plan = detail
+    ? runtime.schedules[caseKey(detail.projectId, detail.caseId)]
+    : undefined;
+  const locked = isCaseActive(run) || !!plan;
   const observedRun =
-    run?.targets?.find((t) => t.connection.id === targetId) ??
+    run?.targets?.find((t) => targetKey(t) === targetId) ??
     run?.targets?.[0] ??
     run;
   const dirty = !!draft && JSON.stringify(draft) !== JSON.stringify(savedCase);
@@ -218,27 +225,35 @@ export default function ProjectConsole({
   );
   const currentSignalPage = Math.min(signalPage, lastSignalPage);
   const active = scoped.filter((row) => isCaseActive(row.run));
+  const unscheduled = scoped.filter(
+    (row) => !row.plan || isCaseActive(row.run),
+  );
+  const scheduledCount = scoped.length - unscheduled.length;
   const counts = [
+    ...(scheduledCount
+      ? [{ key: "scheduled", label: "已预约", value: scheduledCount }]
+      : []),
     { key: "active", label: "执行中", value: active.length },
     {
       key: "idle",
       label: "未运行",
-      value: scoped.filter((row) => !row.run).length,
+      value: unscheduled.filter((row) => !row.run).length,
     },
     {
       key: "completed",
       label: "已完成",
-      value: scoped.filter((row) => row.run?.status === "completed").length,
+      value: unscheduled.filter((row) => row.run?.status === "completed")
+        .length,
     },
     {
       key: "stopped",
       label: "已停止",
-      value: scoped.filter((row) => row.run?.status === "stopped").length,
+      value: unscheduled.filter((row) => row.run?.status === "stopped").length,
     },
     {
       key: "failed",
       label: "失败",
-      value: scoped.filter((row) => row.run?.status === "failed").length,
+      value: unscheduled.filter((row) => row.run?.status === "failed").length,
     },
   ];
   const totals = scoped.reduce(
@@ -272,7 +287,10 @@ export default function ProjectConsole({
     .slice(0, 8);
   const recent = scoped
     .flatMap((row) =>
-      (row.run?.events ?? [])
+      [
+        ...(row.run?.events ?? []),
+        ...runtime.scheduleEvents.filter((e) => e.key === row.key),
+      ]
         .filter((e) => !["tx", "rx"].includes(e.kind))
         .map((event) => ({ ...event, row })),
     )
@@ -346,7 +364,11 @@ export default function ProjectConsole({
     changeProject(p.id, (old) => ({ ...old, cases: [...old.cases, next] }));
     openCase(p, next);
   }
-  async function startCase(p: Project, item: SendCase) {
+  async function startCase(
+    p: Project,
+    item: SendCase,
+    timed = !!item.schedule,
+  ) {
     setError("");
     try {
       const t = ws.templates.find((t) => t.id === p.templateId);
@@ -362,7 +384,8 @@ export default function ProjectConsole({
         !metadata.length
       )
         throw new Error("请等待全量信号表加载完成。");
-      await runtime.start(p.id, item, t, targets, definitions.get(t.id) ?? []);
+      const action = timed ? runtime.arm : runtime.start;
+      await action(p.id, item, t, targets, definitions.get(t.id) ?? []);
     } catch (e) {
       setError(String(e));
     }
@@ -378,6 +401,11 @@ export default function ProjectConsole({
       )
         throw new Error("请选择项目内的连接配置。");
       const generatedPayload = buildCasePayload(template, draft, signals);
+      if (draft.fleet)
+        validateFleetTargets(
+          draft.fleet,
+          ws.connections.filter((c) => caseConnectionIds(draft).includes(c.id)),
+        );
       if (
         draft.jsonText === undefined &&
         ws.connections.some(
@@ -387,7 +415,10 @@ export default function ProjectConsole({
         )
       )
         throw new Error("WebSocket 用例请选择 JSON 消息模式。");
-      if (generatedPayload.packet.generators?.length) {
+      if (
+        generatedPayload.packet.generators?.length &&
+        (isTauri() || Object.keys(draft.generators ?? {}).length)
+      ) {
         if (!isTauri())
           throw new Error("动态生成校验需要桌面端，请在桌面应用中保存。");
         await invoke("build_packet", {
@@ -406,39 +437,6 @@ export default function ProjectConsole({
       setError(String(e));
     }
   }
-  async function previewGeneration() {
-    if (!template || !draft) return;
-    const epoch = ++previewEpoch.current;
-    setPreviewing(true);
-    setError("");
-    try {
-      if (!isTauri()) throw new Error("生成预览需要桌面端。");
-      const payload = buildCasePayload(template, draft, signals);
-      const observed = signals.filter((s) => draft.generators?.[s.key]);
-      const rows = observed.map((s) => ({
-        name: s.name,
-        values: [] as string[],
-      }));
-      for (let index = 0; index < 3; index++) {
-        const packet = await invoke<Packet>("build_packet", {
-          request: {
-            ...payload.packet,
-            iteration: index,
-            elapsedMs: index * draft.intervalMs,
-          },
-          suffix: "",
-        });
-        observed.forEach((signal, i) =>
-          rows[i].values.push(actualSignalValue(packet.bytes, packet, signal)),
-        );
-      }
-      if (previewEpoch.current === epoch) setGenerationPreview(rows);
-    } catch (e) {
-      if (previewEpoch.current === epoch) setError(String(e));
-    } finally {
-      setPreviewing(false);
-    }
-  }
   function signalActual(current: CaseRun | undefined, signal: CaseSignal) {
     if (!current?.packet || !current.lastBytes.length) return "—";
     const snapshotSignal = current.signalIndex.get(signal.key);
@@ -450,6 +448,9 @@ export default function ProjectConsole({
     if (!deleteTarget) return;
     if (deleteTarget.caseId) {
       if (
+        runtime.schedules[
+          caseKey(deleteTarget.projectId, deleteTarget.caseId)
+        ] ||
         isCaseActive(
           runtime.runs[caseKey(deleteTarget.projectId, deleteTarget.caseId)],
         )
@@ -464,7 +465,9 @@ export default function ProjectConsole({
     } else {
       if (
         rows.some(
-          (r) => r.project.id === deleteTarget.projectId && isCaseActive(r.run),
+          (r) =>
+            r.project.id === deleteTarget.projectId &&
+            (r.plan || isCaseActive(r.run)),
         )
       )
         return;
@@ -554,10 +557,17 @@ export default function ProjectConsole({
                         <span
                           className={`case-status state-${statusOf(observedCase.run)}`}
                         >
-                          {caseStatusNames[statusOf(observedCase.run)]}
+                          {observedCase.plan && !isCaseActive(observedCase.run)
+                            ? "已预约"
+                            : caseStatusNames[statusOf(observedCase.run)]}
                         </span>
                       )}
                       <span>最近发送 {stamp(observedCase?.run?.lastTxAt)}</span>
+                      {observedCase?.plan && (
+                        <span>
+                          下次启动 {scheduleStamp(observedCase.plan.startAt)}
+                        </span>
+                      )}
                     </div>
                     {observedCase && (
                       <p className="trace-case-destinations">
@@ -597,12 +607,13 @@ export default function ProjectConsole({
                       <Button
                         aria-label={
                           observedCase
-                            ? `启动用例 ${observedCase.item.name}`
+                            ? `${observedCase.item.schedule ? "启用定时" : "启动用例"} ${observedCase.item.name}`
                             : "启动用例"
                         }
                         disabled={
                           !observedCase ||
                           !runtime.ready ||
+                          !!observedCase.plan ||
                           isCaseActive(observedCase.run) ||
                           !(
                             observedCase?.item.jsonText !== undefined ||
@@ -617,20 +628,30 @@ export default function ProjectConsole({
                           )
                         }
                       >
-                        <Play size={13} />
-                        启动用例
+                        {observedCase?.item.schedule ? (
+                          <>
+                            <CalendarClock size={13} />
+                            启用定时
+                          </>
+                        ) : (
+                          <>
+                            <Play size={13} />
+                            启动用例
+                          </>
+                        )}
                       </Button>
                     )}
                     <Button
                       variant="outline"
                       aria-label={
                         observedCase
-                          ? `停止用例 ${observedCase.item.name}`
+                          ? `${observedCase.plan ? "取消定时并停止" : "停止用例"} ${observedCase.item.name}`
                           : "停止用例"
                       }
                       disabled={
                         !observedCase ||
-                        !isCaseActive(observedCase.run) ||
+                        (!observedCase.plan &&
+                          !isCaseActive(observedCase.run)) ||
                         observedCase.run?.status === "stopping"
                       }
                       onClick={() =>
@@ -638,7 +659,11 @@ export default function ProjectConsole({
                       }
                     >
                       <Square size={13} />
-                      停止用例
+                      {observedCase?.plan
+                        ? isCaseActive(observedCase.run)
+                          ? "停止并取消"
+                          : "取消定时"
+                        : "停止用例"}
                     </Button>
                     <Button
                       variant="outline"
@@ -710,14 +735,20 @@ export default function ProjectConsole({
                   <Button
                     variant="outline"
                     disabled={
-                      !checked.some((key) => isCaseActive(runtime.runs[key]))
+                      !checked.some(
+                        (key) =>
+                          runtime.schedules[key] ||
+                          isCaseActive(runtime.runs[key]),
+                      )
                     }
                     onClick={() => {
                       for (const key of checked) void runtime.stop(key);
                     }}
                   >
                     <Square size={13} />
-                    停止所选
+                    {checked.some((key) => runtime.schedules[key])
+                      ? "停止所选并取消定时"
+                      : "停止所选"}
                   </Button>
                   <Button
                     disabled={!project}
@@ -815,12 +846,10 @@ export default function ProjectConsole({
                               </button>
                               <small>
                                 {row.project.name} · 列车{" "}
-                                {row.item.variables?.trainNumber ??
-                                  (row.item.trainNumber ||
-                                    ws.templates.find(
-                                      (t) => t.id === row.project.templateId,
-                                    )?.variables.trainNumber ||
-                                    "—")}
+                                {trainLabel(
+                                  row.item,
+                                  template?.variables.trainNumber,
+                                )}
                               </small>
                             </td>
                             <td>
@@ -838,8 +867,20 @@ export default function ProjectConsole({
                               <span
                                 className={`case-status state-${statusOf(row.run)}`}
                               >
-                                {caseStatusNames[statusOf(row.run)]}
+                                {row.plan && !isCaseActive(row.run)
+                                  ? "已预约"
+                                  : caseStatusNames[statusOf(row.run)]}
                               </span>
+                              {row.plan && (
+                                <small>
+                                  下次 {scheduleStamp(row.plan.startAt)}
+                                </small>
+                              )}
+                              {row.item.scenario && (
+                                <small>
+                                  场景 · {row.item.scenario.stages.length} 阶段
+                                </small>
+                              )}
                             </td>
                             <td>
                               {row.item.jsonText !== undefined
@@ -860,6 +901,7 @@ export default function ProjectConsole({
                                   size="sm"
                                   disabled={
                                     !runtime.ready ||
+                                    !!row.plan ||
                                     isCaseActive(row.run) ||
                                     !(
                                       row.item.jsonText !== undefined ||
@@ -870,20 +912,33 @@ export default function ProjectConsole({
                                     void startCase(row.project, row.item)
                                   }
                                 >
-                                  <Play size={12} />
-                                  启动
+                                  {row.item.schedule ? (
+                                    <>
+                                      <CalendarClock size={12} />
+                                      启用定时
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Play size={12} />
+                                      启动
+                                    </>
+                                  )}
                                 </Button>
                                 <Button
                                   variant="outline"
                                   size="sm"
                                   disabled={
-                                    !isCaseActive(row.run) ||
+                                    (!row.plan && !isCaseActive(row.run)) ||
                                     row.run?.status === "stopping"
                                   }
                                   onClick={() => void runtime.stop(row.key)}
                                 >
                                   <Square size={12} />
-                                  停止
+                                  {row.plan
+                                    ? isCaseActive(row.run)
+                                      ? "停止并取消"
+                                      : "取消定时"
+                                    : "停止"}
                                 </Button>
                                 <Button
                                   variant="outline"
@@ -997,12 +1052,10 @@ export default function ProjectConsole({
                           {row.item.name}
                           <small>
                             {row.project.name} · 列车{" "}
-                            {row.item.variables?.trainNumber ??
-                              (row.item.trainNumber ||
-                                ws.templates.find(
-                                  (t) => t.id === row.project.templateId,
-                                )?.variables.trainNumber ||
-                                "—")}
+                            {trainLabel(
+                              row.item,
+                              template?.variables.trainNumber,
+                            )}
                           </small>
                         </span>
                         <i>
@@ -1120,7 +1173,7 @@ export default function ProjectConsole({
                               : "—"}
                             <small>
                               {row.run?.lastTxAt
-                                ? row.run.connection.name
+                                ? targetName(row.run)
                                 : "尚未发送"}
                             </small>
                           </td>
@@ -1164,26 +1217,76 @@ export default function ProjectConsole({
               </span>
             </div>
             <span className={`case-status state-${statusOf(run)}`}>
-              {caseStatusNames[statusOf(run)]}
+              {plan && !isCaseActive(run)
+                ? "已预约"
+                : caseStatusNames[statusOf(run)]}
             </span>
-            <Button
-              disabled={
-                !runtime.ready || locked || dirty || !savedCase || !signalReady
-              }
-              onClick={() => savedCase && void startCase(project, savedCase)}
-            >
-              <Play size={13} />
-              启动用例
-            </Button>
-            <Button
-              variant="outline"
-              disabled={!locked || run?.status === "stopping"}
-              onClick={() => void runtime.stop(caseKey(project.id, draft.id))}
-            >
-              <Square size={13} />
-              停止
-            </Button>
+            {!locked && draft.schedule && (
+              <Button
+                disabled={!runtime.ready || dirty || !savedCase || !signalReady}
+                onClick={() =>
+                  savedCase && void startCase(project, savedCase, true)
+                }
+              >
+                <CalendarClock size={14} />
+                启用定时
+              </Button>
+            )}
+            {!locked && (
+              <Button
+                variant={draft.schedule ? "outline" : "default"}
+                title={
+                  draft.schedule
+                    ? "立即执行一次，按次数、场景或手动停止，不使用预约时间。"
+                    : undefined
+                }
+                disabled={!runtime.ready || dirty || !savedCase || !signalReady}
+                onClick={() =>
+                  savedCase && void startCase(project, savedCase, false)
+                }
+              >
+                <Play size={13} />
+                {draft.schedule ? "立即启动" : "启动用例"}
+              </Button>
+            )}
+            {(!draft.schedule || locked) && (
+              <Button
+                variant="outline"
+                disabled={!locked || run?.status === "stopping"}
+                onClick={() => void runtime.stop(caseKey(project.id, draft.id))}
+              >
+                <Square size={13} />
+                {plan
+                  ? isCaseActive(run)
+                    ? "停止并取消"
+                    : "取消定时"
+                  : "停止"}
+              </Button>
+            )}
           </div>
+          <CaseSimulation
+            key={draft.id}
+            item={draft}
+            onChange={setDraft}
+            signals={signals}
+            fields={template?.fields ?? []}
+            trains={project.trainNumbers ?? []}
+            dirty={dirty}
+            locked={locked}
+            ready={signalReady}
+            now={runtime.now}
+            onSave={saveCase}
+            reserved={plan}
+            run={observedRun}
+            preview={
+              <GenerationPreview
+                template={template}
+                item={draft}
+                signals={signals}
+                ready={signalReady}
+              />
+            }
+          />
           <div className="console-detail-layout">
             <section className="panel case-config">
               <div className="panel-heading">
@@ -1209,6 +1312,7 @@ export default function ProjectConsole({
                     消息类型
                     <Select
                       value={draft.jsonText !== undefined ? "json" : "builder"}
+                      disabled={locked}
                       onValueChange={(value) =>
                         setDraft({
                           ...draft,
@@ -1221,7 +1325,12 @@ export default function ProjectConsole({
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="builder">报文结构 / 信号</SelectItem>
-                        <SelectItem value="json">JSON 消息</SelectItem>
+                        <SelectItem
+                          value="json"
+                          disabled={!!draft.scenario || !!draft.fleet}
+                        >
+                          JSON 消息
+                        </SelectItem>
                       </SelectContent>
                     </Select>
                   </label>
@@ -1434,11 +1543,20 @@ export default function ProjectConsole({
                   </dd>
                 </div>
               </dl>
-              {run?.payload?.packet.variables.trainNumber && (
+              {run?.item.fleet ? (
                 <p>
-                  本轮发送列车：
-                  <strong>{run.payload.packet.variables.trainNumber}</strong>
+                  本轮模拟列车 <strong>{trainLabel(run.item)}</strong>
                 </p>
+              ) : (
+                run?.payload?.packet.variables.trainNumber && (
+                  <p>
+                    本轮发送列车：
+                    <strong>{run.payload.packet.variables.trainNumber}</strong>
+                  </p>
+                )
+              )}
+              {run?.stopAt && isCaseActive(run) && (
+                <p>自动停止 {scheduleStamp(run.stopAt)}</p>
               )}
               <p role="status">{run?.message ?? "尚未运行此用例。"}</p>
               <p className="help-text">
@@ -1473,7 +1591,9 @@ export default function ProjectConsole({
           {run?.targets && (
             <section className="panel endpoint-runs">
               <div className="panel-heading">
-                <h2>各地址执行情况</h2>
+                <h2>
+                  {run.item.fleet ? "各列车与地址执行情况" : "各地址执行情况"}
+                </h2>
                 <Select
                   value={targetId || "default"}
                   onValueChange={(v) => setTargetId(v === "default" ? "" : v)}
@@ -1484,8 +1604,8 @@ export default function ProjectConsole({
                   <SelectContent>
                     <SelectItem value="default">默认地址</SelectItem>
                     {run.targets.map((t) => (
-                      <SelectItem key={t.id} value={t.connection.id}>
-                        {t.connection.name}
+                      <SelectItem key={t.id} value={targetKey(t)}>
+                        {targetName(t)}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -1500,6 +1620,7 @@ export default function ProjectConsole({
                       <th>发送次数</th>
                       <th>最近发送</th>
                       <th>说明</th>
+                      {run.item.fleet && <th>操作</th>}
                     </tr>
                   </thead>
                   <tbody>
@@ -1508,9 +1629,9 @@ export default function ProjectConsole({
                         <td>
                           <button
                             className="text-button"
-                            onClick={() => setTargetId(t.connection.id)}
+                            onClick={() => setTargetId(targetKey(t))}
                           >
-                            {t.connection.name}
+                            {targetName(t)}
                           </button>
                           <button
                             className="icon-btn"
@@ -1523,7 +1644,33 @@ export default function ProjectConsole({
                         <td>{caseStatusNames[t.status]}</td>
                         <td>{t.tx}</td>
                         <td>{stamp(t.lastTxAt)}</td>
-                        <td>{t.message}</td>
+                        <td>
+                          {t.notBefore &&
+                          t.notBefore > runtime.now &&
+                          isCaseActive(t)
+                            ? "等待至 " + stamp(t.notBefore)
+                            : t.message}
+                        </td>
+                        {t.fleetTrain && (
+                          <td>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={
+                                !run.targets?.some(
+                                  (child) =>
+                                    child.fleetTrain === t.fleetTrain &&
+                                    isCaseActive(child),
+                                )
+                              }
+                              onClick={() =>
+                                void runtime.stopTrain(run.key, t.fleetTrain!)
+                              }
+                            >
+                              停止 {t.fleetTrain}
+                            </Button>
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>
@@ -1561,6 +1708,10 @@ export default function ProjectConsole({
                     onClick={() =>
                       setDraft({
                         ...draft,
+                        scenario: remapScenario(
+                          draft.scenario,
+                          new Map([...signalKeys].map((key) => [key, key])),
+                        ),
                         generators: Object.fromEntries(
                           Object.entries(draft.generators ?? {}).filter(
                             ([key]) => signalKeys.has(key),
@@ -1619,7 +1770,16 @@ export default function ProjectConsole({
                   仅看已选
                 </label>
                 <button
-                  disabled={locked || !Object.keys(draft.signals).length}
+                  disabled={
+                    locked ||
+                    !Object.keys(draft.signals).length ||
+                    !!draft.scenario
+                  }
+                  title={
+                    draft.scenario
+                      ? "请先移除故障场景，再取消全部选择"
+                      : undefined
+                  }
                   onClick={() =>
                     setDraft({ ...draft, signals: {}, generators: {} })
                   }
@@ -1653,43 +1813,13 @@ export default function ProjectConsole({
                     }
                   />
                 </label>
-                <button
-                  disabled={
-                    previewing ||
-                    !Object.keys(draft.generators ?? {}).length ||
-                    !signalReady
-                  }
-                  onClick={() => void previewGeneration()}
-                >
-                  {previewing ? "生成中…" : "预览 3 帧"}
-                </button>
-                {generationPreview.length > 0 && (
-                  <div className="generation-preview">
-                    <p>
-                      预览帧序号为
-                      0、1、2，不发送数据；随机和时间值与真正发送时可能不同。
-                    </p>
-                    <table className="console-table">
-                      <thead>
-                        <tr>
-                          <th>信号</th>
-                          <th>帧 0</th>
-                          <th>帧 1</th>
-                          <th>帧 2</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {generationPreview.map((row, i) => (
-                          <tr key={i}>
-                            <td>{row.name}</td>
-                            {row.values.map((v, j) => (
-                              <td key={j}>{v}</td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                {!draft.scenario && (
+                  <GenerationPreview
+                    template={template}
+                    item={draft}
+                    signals={signals}
+                    ready={signalReady}
+                  />
                 )}
               </div>
               <div className="console-table-scroll">
@@ -1723,7 +1853,9 @@ export default function ProjectConsole({
                             <td>
                               <input
                                 type="checkbox"
-                                disabled={locked}
+                                disabled={
+                                  locked || !!draft.scenario?.tracks[signal.key]
+                                }
                                 aria-label={`选择信号 ${signal.name} ${signal.key}`}
                                 checked={selected}
                                 onChange={(e) => {
@@ -1749,29 +1881,40 @@ export default function ProjectConsole({
                             <td className="mono">{signal.kind}</td>
                             <td className="mono">{signal.defaultValue}</td>
                             <td>
-                              <SignalGeneratorEditor
-                                signal={signal}
-                                disabled={locked || !selected}
-                                value={
-                                  selected
-                                    ? draft.signals[signal.key]
-                                    : signal.defaultValue
-                                }
-                                rule={draft.generators?.[signal.key]}
-                                change={(value, rule) => {
-                                  const generators = { ...draft.generators };
-                                  if (rule) generators[signal.key] = rule;
-                                  else delete generators[signal.key];
-                                  setDraft({
-                                    ...draft,
-                                    signals: {
-                                      ...draft.signals,
-                                      [signal.key]: value,
-                                    },
-                                    generators,
-                                  });
-                                }}
-                              />
+                              {draft.scenario?.tracks[signal.key] ? (
+                                <span className="scenario-signal-value">
+                                  故障场景 · {draft.scenario.stages.length} 阶段
+                                  <small>
+                                    {draft.scenario.tracks[signal.key].join(
+                                      " → ",
+                                    )}
+                                  </small>
+                                </span>
+                              ) : (
+                                <SignalGeneratorEditor
+                                  signal={signal}
+                                  disabled={locked || !selected}
+                                  value={
+                                    selected
+                                      ? draft.signals[signal.key]
+                                      : signal.defaultValue
+                                  }
+                                  rule={draft.generators?.[signal.key]}
+                                  change={(value, rule) => {
+                                    const generators = { ...draft.generators };
+                                    if (rule) generators[signal.key] = rule;
+                                    else delete generators[signal.key];
+                                    setDraft({
+                                      ...draft,
+                                      signals: {
+                                        ...draft.signals,
+                                        [signal.key]: value,
+                                      },
+                                      generators,
+                                    });
+                                  }}
+                                />
+                              )}
                             </td>
                             <td className="mono">
                               {signalActual(observedRun, signal)}
@@ -1836,14 +1979,23 @@ export default function ProjectConsole({
                 <h2>执行事件 · 最近 20 条</h2>
               </div>
               <ol className="case-detail-events">
-                {[...(run?.events ?? [])]
-                  .reverse()
+                {[
+                  ...(run?.events ?? []),
+                  ...runtime.scheduleEvents.filter(
+                    (e) => e.key === caseKey(project.id, draft.id),
+                  ),
+                ]
+                  .sort((a, b) => b.timestamp - a.timestamp)
                   .slice(0, 20)
                   .map((event, i) => (
                     <li key={i}>
                       <time>{stamp(event.timestamp)}</time>
                       <code>{event.kind}</code>
-                      <span>{event.message || event.peer || "数据收发"}</span>
+                      <span>
+                        {event.message ||
+                          ("peer" in event && event.peer) ||
+                          "数据收发"}
+                      </span>
                     </li>
                   ))}
               </ol>

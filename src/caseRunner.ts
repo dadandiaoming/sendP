@@ -11,6 +11,7 @@ import { recordTraffic } from "./workbenchChartData";
 import type { TrafficHistory } from "./workbenchChartData";
 import { newSignalHistory, SignalTracePool } from "./signalTrace";
 import type { SignalHistory } from "./signalTrace";
+import { scenarioDuration } from "./simulation";
 
 export type CaseStatus =
   | "starting"
@@ -44,6 +45,10 @@ function signalIndex(definitions: CaseSignal[]) {
   return index;
 }
 export type CaseRun = {
+  fleetTrain?: string;
+  lastElapsedMs?: number;
+  notBefore?: number;
+  stopAt?: number;
   targets?: CaseRun[];
   id: string;
   key: string;
@@ -70,6 +75,17 @@ export type CaseRun = {
   traffic: TrafficHistory;
   signalHistory: SignalHistory;
 };
+export function targetKey(run: CaseRun) {
+  return run.fleetTrain
+    ? JSON.stringify([run.connection.id, run.fleetTrain])
+    : run.connection.id;
+}
+export function targetName(run: CaseRun) {
+  return run.fleetTrain
+    ? `${run.fleetTrain} · ${run.connection.name}`
+    : run.connection.name;
+}
+export type RunTiming = Pick<CaseRun, "fleetTrain" | "notBefore" | "stopAt">;
 
 // Every run has a fresh session ID; late events cannot mutate its replacement.
 export type CaseInvoke = <T = unknown>(
@@ -79,6 +95,7 @@ export type CaseInvoke = <T = unknown>(
 export class CaseRunner {
   private signalTraces = new SignalTracePool();
   readonly runs: Record<string, CaseRun> = {};
+  private sessions = new Map<string, CaseRun>();
   private pending = new Map<string, () => Promise<void>>();
   ready = false;
   active = true;
@@ -93,9 +110,7 @@ export class CaseRunner {
     });
   }
   receive(event: NetworkEvent) {
-    const run = Object.values(this.runs).find(
-      (r) => r.id === event.connectionId,
-    );
+    const run = this.sessions.get(event.connectionId);
     if (!run) return;
     if (event.kind !== "tx" && event.kind !== "rx")
       run.events = [
@@ -136,6 +151,7 @@ export class CaseRunner {
         const packetBytes = event.packetBytes ?? event.bytes;
         run.lastBytes = packetBytes;
         run.lastTxAt = event.timestamp;
+        run.lastElapsedMs = event.elapsedMs;
         run.packet = { bytes: packetBytes, hex: "", spans: event.spans ?? [] };
         this.signalTraces.record(run.signalHistory, {
           ...event,
@@ -176,10 +192,11 @@ export class CaseRunner {
           void this.close(run);
         }
       }
-      if (event.kind === "job-stop") {
+      if (event.kind === "job-stop" || event.kind === "schedule-end") {
         run.status = run.status === "stopping" ? "stopped" : "completed";
         run.message = event.message;
         run.endedAt = Date.now();
+        this.pending.delete(run.id);
         void this.close(run);
       }
       if (event.kind === "closed" && run.status !== "stopping") {
@@ -190,6 +207,7 @@ export class CaseRunner {
       }
     }
     this.touch();
+    return run;
   }
   async start(
     projectId: string,
@@ -197,15 +215,18 @@ export class CaseRunner {
     template: Template,
     connection: Connection,
     definitions: CaseSignal[],
+    timing: RunTiming = {},
+    prepared?: Payload,
   ) {
     if (!this.ready) throw new Error("请在桌面端等待网络引擎就绪。");
     const key = caseKey(projectId, item.id);
     if (isCaseActive(this.runs[key])) return;
-    const payload = buildCasePayload(template, item, definitions);
+    const payload = prepared ?? buildCasePayload(template, item, definitions);
     if (connection.protocol === "websocket" && payload.mode !== "json")
       throw new Error("WebSocket 用例请选择 JSON 消息模式。");
-    if (this.runs[key]) this.signalTraces.clear(this.runs[key].signalHistory);
+    this.forget(key);
     const run: CaseRun = {
+      ...timing,
       id: `case/${key}/${crypto.randomUUID()}`,
       key,
       connection: structuredClone(connection),
@@ -225,12 +246,16 @@ export class CaseRunner {
       errors: 0,
       lastBytes: [],
       payload: structuredClone(payload),
-      message: "正在校验报文并建立连接。",
+      message:
+        timing.notBefore && timing.notBefore > Date.now()
+          ? "等待列车错峰启动。"
+          : "正在校验报文并建立连接。",
       events: [],
       traffic: [],
       signalHistory: newSignalHistory(),
     };
     this.runs[key] = run;
+    this.sessions.set(run.id, run);
     this.touch();
     const fail = (error: unknown) => {
       if (!isCaseActive(run) || run.status === "stopping") return;
@@ -266,6 +291,9 @@ export class CaseRunner {
               payload,
               count: run.item.count,
               intervalMs: run.item.intervalMs,
+              ...(run.item.scenario && !run.item.scenario.repeat
+                ? { durationMs: scenarioDuration(run.item.scenario) }
+                : {}),
               frames: [],
             },
           });
@@ -276,11 +304,23 @@ export class CaseRunner {
       });
       await this.invoke("open_connection", {
         config: { ...run.connection, id: run.id },
+        ...(timing.notBefore !== undefined
+          ? { notBefore: timing.notBefore }
+          : {}),
+        ...(timing.stopAt !== undefined ? { stopAt: timing.stopAt } : {}),
       });
       if (!canSend(run)) await this.close(run);
     } catch (error) {
       fail(error);
     }
+  }
+  forget(key: string) {
+    const run = this.runs[key];
+    if (!run || isCaseActive(run)) return;
+    this.signalTraces.clear(run.signalHistory);
+    this.sessions.delete(run.id);
+    this.pending.delete(run.id);
+    delete this.runs[key];
   }
   async stop(key: string) {
     const run = this.runs[key];

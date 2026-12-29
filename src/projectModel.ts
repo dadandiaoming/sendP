@@ -17,6 +17,14 @@ import {
   signalValue,
 } from "./pma8tSignals";
 import type { Pma8tSignal } from "./pma8tSignals";
+import type { CaseSchedule, FaultScenario, Fleet } from "./simulation";
+import {
+  scenarioRules,
+  trainList,
+  trainCase,
+  trainFields,
+  validateSimulation,
+} from "./simulation";
 
 export type SendCase = {
   variables?: Record<string, string>;
@@ -29,6 +37,9 @@ export type SendCase = {
   count: number;
   signals: Record<string, string>;
   trainNumber?: string;
+  fleet?: Fleet;
+  schedule?: CaseSchedule;
+  scenario?: FaultScenario;
   generators?: Record<string, SignalGenerator>;
   generatorOffsetMinutes?: number;
 };
@@ -160,6 +171,9 @@ export function buildCasePayload(
     throw new Error("发送间隔须为 10 至 86400000 毫秒。");
   if (!Number.isSafeInteger(item.count) || item.count < 0)
     throw new Error("发送次数须为非负整数，0 表示持续发送。");
+  validateSimulation(item);
+  const fleet = item.fleet;
+  if (item.fleet) item = trainCase(item, trainList(item.fleet)[0]);
   if (item.jsonText !== undefined) {
     validateJsonMessage(item.jsonText);
     return {
@@ -175,7 +189,10 @@ export function buildCasePayload(
   for (const key of Object.keys(item.signals))
     if (!byKey.has(key))
       throw new Error(`信号 ${key} 已不存在，请重新选择报文或信号。`);
-  const rules = item.generators ?? {};
+  const rules = {
+    ...item.generators,
+    ...(item.scenario && scenarioRules(item.scenario, byKey, item.intervalMs)),
+  };
   for (const [key, value] of Object.entries(item.signals)) {
     const signal = byKey.get(key)!;
     if (
@@ -193,7 +210,7 @@ export function buildCasePayload(
   for (const [key, rule] of Object.entries(rules)) {
     if (!Object.hasOwn(item.signals, key) || !byKey.has(key))
       throw new Error("动态信号须先勾选且仍存在于点表中。");
-    validateGenerator(rule);
+    if (!item.scenario?.tracks[key]) validateGenerator(rule);
     if (!numericKind(byKey.get(key)!))
       throw new Error("动态生成仅支持数值或布尔信号。");
   }
@@ -214,19 +231,47 @@ export function buildCasePayload(
   ) {
     if (!/^\d{1,4}$/.test(item.trainNumber))
       throw new Error("列车编号须为 1–4 位数字。");
-    if (template.profile === "pma8t-v08") {
+    if (fleet?.fieldId) {
+      const train = trainFields(fields).find((f) => f.id === fleet.fieldId);
+      if (!train)
+        throw new Error(
+          "指定的车号字段已失效，请重新选择可写入四位车号的文本字段。",
+        );
+      if (Object.hasOwn(item.signals, "field:" + train.id))
+        throw new Error("车号字段已被用例信号覆盖，请先取消选择该信号。");
+      train.value = "${trainNumber}";
+    } else if (template.profile === "pma8t-v08") {
       const train = fields.find((f) => f.id === "train");
       if (train?.kind === "string") train.value = "${trainNumber}";
     }
+    variables.trainNumber = item.trainNumber.padStart(4, "0");
     const usesTrain = (items: Field[]): boolean =>
-      items.some(
-        (f) => f.value.includes("${trainNumber}") || usesTrain(f.children),
-      );
+      items.some((f) => {
+        if (
+          !f.enabled ||
+          f.repeat === "0" ||
+          (f.condition &&
+            ((fleet && f.condition.variable === "trainNumber") ||
+              variables[f.condition.variable] !== f.condition.equals))
+        )
+          return false;
+        if (f.kind === "group") return usesTrain(f.children);
+        const key = "field:" + f.id;
+        const value = item.signals[key] ?? f.value;
+        if (
+          fleet &&
+          f.truncate &&
+          f.kind === "string" &&
+          f.size !== null &&
+          f.size < (f.encoding.startsWith("utf-16") ? 8 : 4)
+        )
+          return false;
+        return !rules[key] && value.includes("${trainNumber}");
+      });
     if (!usesTrain(fields))
       throw new Error(
         "当前报文未使用 ${trainNumber} 变量，请先在列车编号字段绑定该变量。",
       );
-    variables.trainNumber = item.trainNumber.padStart(4, "0");
   }
   if (template.signalTable || template.profile === "pma8t-v08") {
     const table = definitions[0]?.table;
@@ -470,6 +515,7 @@ export function validateProjects(value: unknown): asserts value is Project[] {
           c.connectionIds[0] !== c.connectionId)
       )
         throw new Error("用例发送地址列表无效。");
+      validateSimulation(c as SendCase);
     }
   }
 }

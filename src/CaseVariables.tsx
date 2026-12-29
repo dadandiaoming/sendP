@@ -54,6 +54,12 @@ export default function CaseVariables({
         seq、timestamp、random 由发送引擎自动生成。
       </p>
       {keys.map((key) => {
+        if (key === "trainNumber" && item.fleet)
+          return (
+            <p className="help-text" key={key}>
+              列车编号由多列车模拟提供，关闭批量模拟后恢复单车配置。
+            </p>
+          );
         const checked =
           Object.hasOwn(overrides, key) ||
           (key === "trainNumber" && legacyTrain);

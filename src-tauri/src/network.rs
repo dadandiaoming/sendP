@@ -83,12 +83,20 @@ pub struct Session {
     rx: AtomicU64,
     tx_bytes: AtomicU64,
     rx_bytes: AtomicU64,
+    job_elapsed_ms: AtomicU64,
+    stop_at: Option<u64>,
+}
+impl Session {
+    fn expired(&self) -> bool {
+        self.stop_at.is_some_and(|end| now_ms() >= end)
+    }
 }
 #[derive(Default)]
 pub struct Network {
     pub sessions: RwLock<HashMap<String, Arc<Session>>>,
     pub jobs: Mutex<HashMap<String, CancellationToken>>,
     pub sequence: AtomicU64,
+    alarm: std::sync::Mutex<Option<CancellationToken>>,
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -107,6 +115,8 @@ pub(crate) struct Event {
     spans: Option<Vec<packet::Span>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     packet_bytes: Option<Vec<u8>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    elapsed_ms: Option<u64>,
 }
 #[derive(Clone)]
 enum EventSink {
@@ -155,16 +165,80 @@ fn emit_with_spans(
         packet_bytes: packet
             .and_then(|(original, _)| (original != bytes).then(|| original.to_vec())),
         bytes,
-        timestamp: SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64,
+        timestamp: now_ms(),
+        elapsed_ms: packet.map(|_| s.job_elapsed_ms.load(Ordering::Relaxed)),
         tx: s.tx.load(Ordering::Relaxed),
         rx: s.rx.load(Ordering::Relaxed),
         tx_bytes: s.tx_bytes.load(Ordering::Relaxed),
         rx_bytes: s.rx_bytes.load(Ordering::Relaxed),
         spans: packet.map(|(_, spans)| spans.to_vec()),
     });
+}
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+// A wall-clock deadline should still work after a sleep/resume or clock correction.
+async fn until_wall_time(deadline: Option<u64>) {
+    let Some(at) = deadline else {
+        return std::future::pending().await;
+    };
+    loop {
+        let remaining = at.saturating_sub(now_ms());
+        if remaining == 0 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(remaining.min(1000))).await;
+    }
+}
+
+// One wake-up for all pending cases. Only the active UI session owns the plans.
+#[tauri::command]
+pub fn set_schedule_alarm(
+    app: AppHandle,
+    network: tauri::State<'_, Arc<Network>>,
+    at: Option<u64>,
+) {
+    let mut alarm = network.alarm.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(previous) = alarm.take() {
+        previous.cancel();
+    }
+    if let Some(at) = at {
+        let cancel = CancellationToken::new();
+        *alarm = Some(cancel.clone());
+        tauri::async_runtime::spawn(async move {
+            tokio::select! {
+                _ = cancel.cancelled() => {},
+                _ = until_wall_time(Some(at)) => { let _ = app.emit("schedule-alarm", at); }
+            }
+        });
+    }
+}
+
+// Cancellation and the optional scheduled end also apply while waiting for
+// staggered startup, DNS, a TCP client or reconnect, not just between writes.
+async fn run_in_window<F>(
+    cancel: &CancellationToken,
+    not_before: Option<u64>,
+    stop_at: Option<u64>,
+    connection: F,
+) -> Result<bool, String>
+where
+    F: std::future::Future<Output = Result<(), String>>,
+{
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Ok(false),
+        _ = until_wall_time(stop_at) => Ok(true),
+        result = async {
+            if not_before.is_some() { until_wall_time(not_before).await; }
+            if stop_at.is_some_and(|end| end <= now_ms()) { return Ok(true); }
+            connection.await.map(|()| false)
+        } => result,
+    }
 }
 async fn session(network: &Network, id: &str) -> Result<Arc<Session>, String> {
     network
@@ -202,7 +276,8 @@ async fn write_wire(
     if bytes.is_empty() || bytes.len() > MAX_WIRE_PACKET {
         return Err("网络报文超过编码后长度上限".into());
     }
-    if s.cancel.is_cancelled() {
+    // A resumed send task can wake up before the connection's wall-clock timer.
+    if s.cancel.is_cancelled() || s.expired() {
         return Err("连接已关闭".into());
     }
     if s.config.protocol == "websocket" {
@@ -457,8 +532,25 @@ pub async fn open_connection(
     app: AppHandle,
     network: tauri::State<'_, Arc<Network>>,
     config: ConnectionConfig,
+    not_before: Option<u64>,
+    stop_at: Option<u64>,
 ) -> Result<(), String> {
-    let app = EventSink::Native(app);
+    open_session(
+        EventSink::Native(app),
+        &network,
+        config,
+        not_before,
+        stop_at,
+    )
+    .await
+}
+async fn open_session(
+    app: EventSink,
+    network: &Network,
+    config: ConnectionConfig,
+    not_before: Option<u64>,
+    stop_at: Option<u64>,
+) -> Result<(), String> {
     if config.protocol != "websocket" {
         config.framing.validate()?;
     }
@@ -498,6 +590,8 @@ pub async fn open_connection(
         rx: AtomicU64::new(0),
         tx_bytes: AtomicU64::new(0),
         rx_bytes: AtomicU64::new(0),
+        job_elapsed_ms: AtomicU64::new(0),
+        stop_at,
     });
     {
         let mut sessions = network.sessions.write().await;
@@ -509,40 +603,110 @@ pub async fn open_connection(
     let task_s = s.clone();
     tauri::async_runtime::spawn(async move {
         let s = task_s;
-        let result:Result<(),String>=async{
-            match config.protocol.as_str(){
-                "websocket"=> { websocket_client(app.clone(), s.clone()).await?; },
-                "tcp-server"=>{
-                    let listener=TcpListener::bind(format!("{}:{}",bracket(&config.local_host),config.local_port)).await.map_err(|e|e.to_string())?;
-                    emit(&app,&s,"listening","",&format!("监听 {}",listener.local_addr().map_err(|e|e.to_string())?),vec![]);
-                    loop{tokio::select!{_=s.cancel.cancelled()=>break,r=listener.accept()=>{let (stream,_)=r.map_err(|e|e.to_string())?;let (a,c)=(app.clone(),s.clone());tauri::async_runtime::spawn(async move{if let Err(e)=tcp_peer(a.clone(),c.clone(),stream).await{emit(&a,&c,"error","",&e,vec![]);}});}}}
-                },
-                "udp"=>{
-                    let socket=Arc::new(UdpSocket::bind(format!("{}:{}",bracket(&config.local_host),config.local_port)).await.map_err(|e|e.to_string())?);
-                    *s.udp.write().await=Some(socket.clone());emit(&app,&s,"connected","",&format!("UDP 就绪 {}",socket.local_addr().map_err(|e|e.to_string())?),vec![]);let mut buffer=vec![0;65536];
-                    loop{tokio::select!{_=s.cancel.cancelled()=>break,r=socket.recv_from(&mut buffer)=>{let (n,p)=r.map_err(|e|e.to_string())?;receive(&app,&s,&p.to_string(),buffer[..n].to_vec()).await;}}}
-                },
-                _=>loop{
-                    emit(&app,&s,"connecting","","正在连接",vec![]);
-                    let connect=async{
-                        let addresses=tokio::net::lookup_host((config.host.as_str(),config.port)).await.map_err(|e|e.to_string())?;
-                        let mut last="无法解析目标地址".to_string();
-                        for addr in addresses{
-                            let sock=if addr.is_ipv4(){TcpSocket::new_v4()}else{TcpSocket::new_v6()}.map_err(|e|e.to_string())?;
-                            let local=format!("{}:{}",bracket(&config.local_host),config.local_port).parse().map_err(|_|"本地绑定须为 IP 地址")?;
-                            if let Err(e)=sock.bind(local){last=e.to_string();continue;}
-                            match sock.connect(addr).await{Ok(stream)=>return Ok(stream),Err(e)=>last=e.to_string()}
-                        }Err(last)
-                    };
-                    let result=tokio::select!{_=s.cancel.cancelled()=>break,r=tokio::time::timeout(Duration::from_millis(config.timeout_ms),connect)=>r.map_err(|_|"连接超时".to_string()).and_then(|r|r)};
-                    match result{Ok(stream)=>{if let Err(e)=tcp_peer(app.clone(),s.clone(),stream).await{emit(&app,&s,"error","",&e,vec![]);}},Err(e)=>emit(&app,&s,"error","",&e,vec![])}
-                    if !config.reconnect||s.cancel.is_cancelled(){break;}
-                    emit(&app,&s,"reconnecting","","1 秒后重连",vec![]);tokio::select!{_=s.cancel.cancelled()=>break,_=tokio::time::sleep(Duration::from_secs(1))=>{}}
+        let connection = async {
+            match config.protocol.as_str() {
+                "websocket" => {
+                    websocket_client(app.clone(), s.clone()).await?;
                 }
-            }Ok(())
-        }.await;
-        if let Err(e) = result {
-            emit(&app, &s, "error", "", &e, vec![]);
+                "tcp-server" => {
+                    let listener = TcpListener::bind(format!(
+                        "{}:{}",
+                        bracket(&config.local_host),
+                        config.local_port
+                    ))
+                    .await
+                    .map_err(|e| e.to_string())?;
+                    emit(
+                        &app,
+                        &s,
+                        "listening",
+                        "",
+                        &format!("监听 {}", listener.local_addr().map_err(|e| e.to_string())?),
+                        vec![],
+                    );
+                    loop {
+                        tokio::select! {_=s.cancel.cancelled()=>break,r=listener.accept()=>{let (stream,_)=r.map_err(|e|e.to_string())?;let (a,c)=(app.clone(),s.clone());tauri::async_runtime::spawn(async move{if let Err(e)=tcp_peer(a.clone(),c.clone(),stream).await{emit(&a,&c,"error","",&e,vec![]);}});}}
+                    }
+                }
+                "udp" => {
+                    let socket = Arc::new(
+                        UdpSocket::bind(format!(
+                            "{}:{}",
+                            bracket(&config.local_host),
+                            config.local_port
+                        ))
+                        .await
+                        .map_err(|e| e.to_string())?,
+                    );
+                    *s.udp.write().await = Some(socket.clone());
+                    emit(
+                        &app,
+                        &s,
+                        "connected",
+                        "",
+                        &format!(
+                            "UDP 就绪 {}",
+                            socket.local_addr().map_err(|e| e.to_string())?
+                        ),
+                        vec![],
+                    );
+                    let mut buffer = vec![0; 65536];
+                    loop {
+                        tokio::select! {_=s.cancel.cancelled()=>break,r=socket.recv_from(&mut buffer)=>{let (n,p)=r.map_err(|e|e.to_string())?;receive(&app,&s,&p.to_string(),buffer[..n].to_vec()).await;}}
+                    }
+                }
+                _ => loop {
+                    emit(&app, &s, "connecting", "", "正在连接", vec![]);
+                    let connect = async {
+                        let addresses =
+                            tokio::net::lookup_host((config.host.as_str(), config.port))
+                                .await
+                                .map_err(|e| e.to_string())?;
+                        let mut last = "无法解析目标地址".to_string();
+                        for addr in addresses {
+                            let sock = if addr.is_ipv4() {
+                                TcpSocket::new_v4()
+                            } else {
+                                TcpSocket::new_v6()
+                            }
+                            .map_err(|e| e.to_string())?;
+                            let local =
+                                format!("{}:{}", bracket(&config.local_host), config.local_port)
+                                    .parse()
+                                    .map_err(|_| "本地绑定须为 IP 地址")?;
+                            if let Err(e) = sock.bind(local) {
+                                last = e.to_string();
+                                continue;
+                            }
+                            match sock.connect(addr).await {
+                                Ok(stream) => return Ok(stream),
+                                Err(e) => last = e.to_string(),
+                            }
+                        }
+                        Err(last)
+                    };
+                    let result = tokio::select! {_=s.cancel.cancelled()=>break,r=tokio::time::timeout(Duration::from_millis(config.timeout_ms),connect)=>r.map_err(|_|"连接超时".to_string()).and_then(|r|r)};
+                    match result {
+                        Ok(stream) => {
+                            if let Err(e) = tcp_peer(app.clone(), s.clone(), stream).await {
+                                emit(&app, &s, "error", "", &e, vec![]);
+                            }
+                        }
+                        Err(e) => emit(&app, &s, "error", "", &e, vec![]),
+                    }
+                    if !config.reconnect || s.cancel.is_cancelled() {
+                        break;
+                    }
+                    emit(&app, &s, "reconnecting", "", "1 秒后重连", vec![]);
+                    tokio::select! {_=s.cancel.cancelled()=>break,_=tokio::time::sleep(Duration::from_secs(1))=>{}}
+                },
+            }
+            Ok(())
+        };
+        match run_in_window(&s.cancel, not_before, stop_at, connection).await {
+            Ok(true) => emit(&app, &s, "schedule-end", "", "已到定时停止时间。", vec![]),
+            Err(e) => emit(&app, &s, "error", "", &e, vec![]),
+            Ok(false) => {}
         }
         s.cancel.cancel();
         s.writers.write().await.clear();
@@ -558,12 +722,15 @@ pub async fn close_connection(
     network: tauri::State<'_, Arc<Network>>,
     id: String,
 ) -> Result<(), String> {
+    close_session(&network, &id).await
+}
+async fn close_session(network: &Network, id: &str) -> Result<(), String> {
     let jobs = network.jobs.lock().await;
-    if let Some(job) = jobs.get(&id) {
+    if let Some(job) = jobs.get(id) {
         job.cancel();
     }
     drop(jobs);
-    let removed = network.sessions.write().await.remove(&id);
+    let removed = network.sessions.write().await.remove(id);
     if let Some(s) = removed {
         s.cancel.cancel();
         s.done.cancelled().await;
@@ -687,6 +854,8 @@ pub struct JobRequest {
     pub count: u64,
     pub interval_ms: u64,
     #[serde(default)]
+    pub duration_ms: Option<u64>,
+    #[serde(default)]
     pub frames: Vec<ReplayFrame>,
 }
 #[tauri::command]
@@ -695,9 +864,21 @@ pub async fn start_job(
     network: tauri::State<'_, Arc<Network>>,
     request: JobRequest,
 ) -> Result<(), String> {
-    let app = EventSink::Native(app);
+    launch_job(EventSink::Native(app), network.inner().clone(), request).await
+}
+async fn launch_job(
+    app: EventSink,
+    network: Arc<Network>,
+    request: JobRequest,
+) -> Result<(), String> {
     if request.interval_ms < 10 || request.interval_ms > 86400000 {
         return Err("发送间隔须为 10..86400000 ms".into());
+    }
+    if request
+        .duration_ms
+        .is_some_and(|d| !(10..=86_400_000).contains(&d))
+    {
+        return Err("单次场景时长须为 10..86400000 ms".into());
     }
     if request.frames.len() > 2000 {
         return Err("回放最多 2000 帧".into());
@@ -719,69 +900,105 @@ pub async fn start_job(
         }
         jobs.insert(request.id.clone(), cancel.clone());
     }
-    let net = network.inner().clone();
+    let net = network;
     tauri::async_runtime::spawn(async move {
         emit(&app, &s, "job-start", "", "发送任务已启动", vec![]);
         let mut sent = 0u64;
         let started = std::time::Instant::now();
-        loop {
-            if cancel.is_cancelled() {
-                break;
-            }
-            if !request.frames.is_empty() {
-                if sent as usize >= request.frames.len() {
+        let duration = request.duration_ms.map(Duration::from_millis);
+        let timeline = request
+            .payload
+            .packet
+            .generators
+            .iter()
+            .any(|target| matches!(target.rule, crate::generator::Rule::Timeline { .. }));
+        let send_loop = async {
+            loop {
+                if cancel.is_cancelled() {
                     break;
                 }
-                let frame = &request.frames[sent as usize];
-                tokio::select! {_=cancel.cancelled()=>break,_=tokio::time::sleep(Duration::from_millis(frame.delay_ms))=>{}}
-            }
-            let data = if request.frames.is_empty() {
-                prepared_iteration(
-                    &request.payload,
-                    net.sequence.fetch_add(1, Ordering::Relaxed),
-                    sent,
-                    started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
-                )
-            } else {
-                Ok((request.frames[sent as usize].bytes.clone(), None))
-            };
-            let replies_before = s.rx.load(Ordering::Relaxed);
-            let result = match data {
-                Ok((bytes, spans)) => {
-                    let send = async {
-                        if request.frames.is_empty() {
-                            write_with_spans(&app, &s, &bytes, &request.peer, spans.as_deref())
-                                .await
-                        } else {
-                            write_wire(&app, &s, &bytes, &request.peer, None).await
-                        }
-                    };
-                    tokio::select! {_=cancel.cancelled()=>break,r=send=>r}
-                }
-                Err(e) => Err(e),
-            };
-            if let Err(e) = result {
-                emit(&app, &s, "error", "", &e, vec![]);
-                break;
-            }
-            sent += 1;
-            if request.frames.is_empty() {
-                if request.count != 0 && sent >= request.count {
-                    if s.config.protocol == "websocket" && !cancel.is_cancelled() {
-                        emit(
-                            &app,
-                            &s,
-                            "waiting-reply",
-                            "",
-                            "发送完成，等待接收消息或超时",
-                            vec![],
-                        );
-                        wait_websocket_reply(&s, &cancel, replies_before).await;
+                if !request.frames.is_empty() {
+                    if sent as usize >= request.frames.len() {
+                        break;
                     }
+                    let frame = &request.frames[sent as usize];
+                    tokio::select! {_=cancel.cancelled()=>break,_=tokio::time::sleep(Duration::from_millis(frame.delay_ms))=>{}}
+                }
+                let elapsed = started.elapsed();
+                if s.expired() || duration.is_some_and(|limit| elapsed >= limit) {
                     break;
                 }
-                tokio::select! {_=cancel.cancelled()=>break,_=tokio::time::sleep(Duration::from_millis(request.interval_ms))=>{}}
+                let elapsed_ms = elapsed.as_millis().min(u128::from(u64::MAX)) as u64;
+                let data = if request.frames.is_empty() {
+                    prepared_iteration(
+                        &request.payload,
+                        net.sequence.fetch_add(1, Ordering::Relaxed),
+                        sent,
+                        elapsed_ms,
+                    )
+                } else {
+                    Ok((request.frames[sent as usize].bytes.clone(), None))
+                };
+                let replies_before = s.rx.load(Ordering::Relaxed);
+                let result = match data {
+                    Ok((bytes, spans)) => {
+                        if s.expired() || duration.is_some_and(|limit| started.elapsed() >= limit) {
+                            break;
+                        }
+                        s.job_elapsed_ms.store(elapsed_ms, Ordering::Relaxed);
+                        let send = async {
+                            if request.frames.is_empty() {
+                                write_with_spans(&app, &s, &bytes, &request.peer, spans.as_deref())
+                                    .await
+                            } else {
+                                write_wire(&app, &s, &bytes, &request.peer, None).await
+                            }
+                        };
+                        tokio::select! {_=cancel.cancelled()=>break,r=send=>r}
+                    }
+                    Err(e) => Err(e),
+                };
+                if let Err(e) = result {
+                    if s.expired() || cancel.is_cancelled() {
+                        break;
+                    }
+                    emit(&app, &s, "error", "", &e, vec![]);
+                    break;
+                }
+                sent += 1;
+                if request.frames.is_empty() {
+                    if request.count != 0 && sent >= request.count {
+                        if s.config.protocol == "websocket" && !cancel.is_cancelled() {
+                            emit(
+                                &app,
+                                &s,
+                                "waiting-reply",
+                                "",
+                                "发送完成，等待接收消息或超时",
+                                vec![],
+                            );
+                            wait_websocket_reply(&s, &cancel, replies_before).await;
+                        }
+                        break;
+                    }
+                    // Keep scene samples aligned with their local timeline even when building a
+                    // frame takes time. Missed intervals are skipped rather than sent in a burst.
+                    let delay = if timeline {
+                        let now = started.elapsed();
+                        let period = u128::from(request.interval_ms);
+                        let next = (now.as_millis() / period + 1) * period;
+                        Duration::from_millis(next as u64).saturating_sub(now)
+                    } else {
+                        Duration::from_millis(request.interval_ms)
+                    };
+                    tokio::select! {_=cancel.cancelled()=>break,_=tokio::time::sleep(delay)=>{}}
+                }
             }
+        };
+        if let Some(limit) = duration {
+            let _ = tokio::time::timeout(limit, send_loop).await;
+        } else {
+            send_loop.await;
         }
         net.jobs.lock().await.remove(&request.id);
         emit(
@@ -827,6 +1044,48 @@ pub fn next_sequence(network: tauri::State<'_, Arc<Network>>) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn window_skips_expired_work_and_cancels_staggered_start() {
+        let cancel = CancellationToken::new();
+        let never_connect = || async {
+            panic!("a cancelled or expired task must not connect");
+        };
+        assert!(
+            run_in_window(&cancel, None, Some(now_ms()), never_connect())
+                .await
+                .unwrap()
+        );
+        assert!(run_in_window(
+            &cancel,
+            Some(now_ms() + 500),
+            Some(now_ms() + 15),
+            never_connect()
+        )
+        .await
+        .unwrap());
+        cancel.cancel();
+        assert!(
+            !run_in_window(&cancel, Some(now_ms() + 1000), None, never_connect())
+                .await
+                .unwrap()
+        );
+    }
+    #[tokio::test]
+    async fn window_handles_staggered_start_and_ends_while_waiting_for_peer() {
+        let cancel = CancellationToken::new();
+        let start = now_ms() + 20;
+        assert!(!run_in_window(&cancel, Some(start), None, async {
+            assert!(now_ms() >= start);
+            Ok(())
+        })
+        .await
+        .unwrap());
+        assert!(
+            run_in_window(&cancel, None, Some(now_ms() + 20), std::future::pending())
+                .await
+                .unwrap()
+        );
+    }
     #[tokio::test]
     async fn final_websocket_reply_wait_is_bounded_and_cancellable() {
         let mut session = make_session("websocket", "127.0.0.1".into(), 9000);
@@ -899,6 +1158,8 @@ mod tests {
         Arc::get_mut(&mut session).unwrap().config.replies.clear();
         let server = tokio::spawn(async move {
             let (stream, _) = listener.accept().await.unwrap();
+            // Tungstenite's Callback fixes the error type to an unboxed HTTP response.
+            #[allow(clippy::result_large_err)]
             let mut ws = tokio_tungstenite::accept_hdr_async(
                 stream,
                 |request: &tokio_tungstenite::tungstenite::handshake::server::Request, response| {
@@ -992,6 +1253,8 @@ mod tests {
             rx: AtomicU64::new(0),
             tx_bytes: AtomicU64::new(0),
             rx_bytes: AtomicU64::new(0),
+            job_elapsed_ms: AtomicU64::new(0),
+            stop_at: None,
         })
     }
     async fn event(
@@ -1025,6 +1288,191 @@ mod tests {
         assert_eq!(payload.packet.iteration, 0);
         assert_eq!(payload.packet.elapsed_ms, 0);
         assert_eq!(prepared_iteration(&payload, 102, 0, 0).unwrap().0, first);
+    }
+    #[tokio::test]
+    async fn scheduled_tcp_client_closes_an_unbounded_job_at_the_wall_clock_deadline() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let network = Arc::new(Network::default());
+        let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let sink = EventSink::Test(sender);
+        let config = make_session(
+            "tcp-client",
+            "127.0.0.1".into(),
+            listener.local_addr().unwrap().port(),
+        )
+        .config
+        .clone();
+        let start = now_ms() + 60;
+        let end = start + 400;
+        open_session(sink.clone(), &network, config, Some(start), Some(end))
+            .await
+            .unwrap();
+        let (mut peer, _) = tokio::time::timeout(Duration::from_secs(3), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        let opened = event(&mut events, "connected").await;
+        assert!(opened.timestamp >= start && opened.timestamp < end);
+        let request:JobRequest = serde_json::from_value(serde_json::json!({
+            "id":"test","peer":"","intervalMs":25,"count":0,
+            "payload":{"mode":"hex","value":"AA AB AC","encoding":"utf-8","escape":false,"suffix":"","packet":{"fields":[]}}
+        })).unwrap();
+        launch_job(sink, network.clone(), request).await.unwrap();
+        let mut bytes = Vec::new();
+        tokio::time::timeout(Duration::from_secs(3), peer.read_to_end(&mut bytes))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(now_ms() >= end);
+        assert!(bytes.len() >= 6);
+        assert!(bytes.chunks(3).all(|payload| payload == [0xAA, 0xAB, 0xAC]));
+        let mut sent = 0;
+        let mut completed = false;
+        let mut closed = false;
+        let mut stopped = false;
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while !(closed && completed && stopped) {
+                let event = events.recv().await.unwrap();
+                match event.kind.as_str() {
+                    "tx" => {
+                        assert!(event.timestamp >= start && event.timestamp <= end + 10);
+                        sent += 1;
+                    }
+                    "error" => panic!("{}", event.message),
+                    "schedule-end" => {
+                        assert!(event.timestamp >= end);
+                        completed = true;
+                    }
+                    "closed" => closed = true,
+                    "job-stop" => stopped = true,
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(bytes.len(), sent * 3);
+        close_session(&network, "test").await.unwrap();
+        assert!(network.jobs.lock().await.is_empty());
+        assert!(network.sessions.read().await.is_empty());
+    }
+    #[tokio::test]
+    async fn three_trains_send_independent_fault_and_recovery_frames_on_loopback() {
+        let server = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let port = server.local_addr().unwrap().port();
+        let network = Arc::new(Network::default());
+        let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let sink = EventSink::Test(sender);
+        let base = now_ms();
+        let ids = ["0001", "0002", "0300"];
+        for (index, id) in ids.iter().enumerate() {
+            let mut config = make_session("udp", "127.0.0.1".into(), port).config.clone();
+            config.id = id.to_string();
+            let at = base + index as u64 * 20;
+            open_session(sink.clone(), &network, config, Some(at), Some(base + 3000))
+                .await
+                .unwrap();
+            let opened = event(&mut events, "connected").await;
+            assert_eq!(opened.connection_id, *id);
+            assert!(opened.timestamp >= at);
+            let request: JobRequest = serde_json::from_value(serde_json::json!({
+                "id":id,"peer":"","intervalMs":25,"count":0,"durationMs":450,
+                "payload":{"mode":"builder","value":"","encoding":"utf-8","escape":false,"suffix":"",
+                    "packet":{"variables":{"trainNumber":id},"fields":[
+                        {"id":"train","name":"车号","kind":"string","value":"${trainNumber}","encoding":"ascii"},
+                        {"id":"payload","name":"载荷","kind":"hex","value":"A0"},
+                        {"id":"checksum","name":"和","kind":"sum8","range":["payload"]}
+                    ],"generators":[{"id":"alarm","name":"故障位","fieldId":"payload","kind":"bool","bit":1,"defaultValue":"0",
+                        "rule":{"mode":"timeline","repeat":false,"stages":[
+                            {"durationMs":150,"value":"0","linear":false},
+                            {"durationMs":150,"value":"1","linear":false},
+                            {"durationMs":150,"value":"0","linear":false}
+                        ]}}]}
+                }
+            })).unwrap();
+            launch_job(sink.clone(), network.clone(), request)
+                .await
+                .unwrap();
+        }
+        let mut received: HashMap<String, Vec<u8>> = HashMap::new();
+        let mut peers = std::collections::HashSet::new();
+        let mut buf = [0; 32];
+        let mut stopped = 0;
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while stopped < ids.len() {
+                tokio::select! {
+                    packet = server.recv_from(&mut buf) => {
+                        let (size,peer) = packet.unwrap();
+                        peers.insert(peer);
+                        assert_eq!(size,6);
+                        assert_eq!(buf[4],buf[5],"checksum must use the actual fault bit");
+                        let id = std::str::from_utf8(&buf[..4]).unwrap().to_string();
+                        let states = received.entry(id).or_default();
+                        if states.last() != Some(&buf[4]) { states.push(buf[4]); }
+                    }
+                    Some(e) = events.recv() => {
+                        match e.kind.as_str() {
+                            "job-stop" => stopped+=1,
+                            "error" => panic!("{}",e.message),
+                            "tx" => assert!(e.elapsed_ms.unwrap() < 450),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(peers.len(), ids.len());
+        for id in ids {
+            assert_eq!(received[id], vec![0xA0, 0xA2, 0xA0]);
+            close_session(&network, id).await.unwrap();
+        }
+        assert!(network.jobs.lock().await.is_empty());
+        assert!(network.sessions.read().await.is_empty());
+    }
+    #[test]
+    fn full_data_scene_preserves_train_bytes_and_unrelated_bits_through_base64_lines() {
+        let mut packet: BuildRequest =
+            serde_json::from_str(include_str!("../../src/pma8t/template.json")).unwrap();
+        let original = packet::build(&packet).unwrap().bytes;
+        // PMA8T sheet row 3, byte 37 (two bytes into the payload), bit 0.
+        packet.generators = serde_json::from_value(serde_json::json!([{
+            "id":"500010003700","name":"车门故障","fieldId":"payload","kind":"bool",
+            "byteOffset":2,"bit":0,"defaultValue":"0","endian":"be",
+            "rule":{"mode":"timeline","repeat":true,"intervalMs":500,"stages":[
+                {"durationMs":1500,"linear":false,"value":"0"},
+                {"durationMs":1500,"linear":false,"value":"1"},
+                {"durationMs":1500,"linear":false,"value":"0"}
+            ]}
+        }]))
+        .unwrap();
+        let mut payload = Payload {
+            mode: "builder".into(),
+            packet,
+            value: String::new(),
+            encoding: "utf-8".into(),
+            escape: false,
+            suffix: String::new(),
+        };
+        for train in ["0001", "0002", "0030"] {
+            payload
+                .packet
+                .variables
+                .insert("trainNumber".into(), train.into());
+            for (ms, expected_bit) in [(0, 0), (1500, 1), (3000, 0), (6000, 1)] {
+                let (frame, _) = prepared_iteration(&payload, 0, ms / 500, ms).unwrap();
+                assert_eq!(&frame[12..14], &[0, 0]);
+                assert_eq!(&frame[14..18], train.as_bytes());
+                assert!((1..=12).contains(&frame[26]));
+                assert_eq!(&frame[33..37], &original[33..37]);
+                assert_eq!(frame[37], (original[37] & !1) | expected_bit);
+                assert_eq!(&frame[38..], &original[38..]);
+                let wire = transport_bytes(&frame, TransmitFormat::Base64Line);
+                assert_eq!(wire.last(), Some(&b'\n'));
+                assert_eq!(STANDARD.decode(&wire[..wire.len() - 1]).unwrap(), frame);
+            }
+        }
     }
     #[test]
     fn base64_transport_is_single_line_padded_and_backward_compatible() {

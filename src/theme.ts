@@ -1,3 +1,4 @@
+import { syncWindowBackground } from "./windowSurface";
 import { useEffect, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 export type ThemeMode = "light" | "dark" | "system";
@@ -25,6 +26,7 @@ export function revealTheme(
   );
   if (
     !document.startViewTransition ||
+    root.hasAttribute("data-window-resizing") ||
     matchMedia("(prefers-reduced-motion: reduce)").matches ||
     root.dataset.theme === value
   ) {
@@ -91,6 +93,10 @@ export function revealTheme(
       }
     });
 }
+export function finishThemeReveal() {
+  themeTransition?.skipTransition();
+}
+
 export function readTheme(): ThemeMode {
   try {
     const v = localStorage.getItem(key);
@@ -116,6 +122,7 @@ export function applyTheme(
   }
   root.dataset.theme = value;
   root.style.colorScheme = value;
+  syncWindowBackground(value, mode === "system");
   root.classList.toggle("dark", value === "dark");
   if (switching) {
     // Commit the new palette while control transitions are suppressed. Restore

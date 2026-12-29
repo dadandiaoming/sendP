@@ -3,5 +3,12 @@
   "identifier": "main-capability",
   "description": "Local SendP window events only",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": [
+    "core:default",
+    "core:window:allow-set-background-color",
+    "core:window:allow-set-theme",
+    "core:webview:allow-set-webview-background-color",
+    "updater:default",
+    "process:allow-restart"
+  ]
 }

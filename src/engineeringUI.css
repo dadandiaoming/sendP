@@ -544,3 +544,36 @@ summary:focus-visible {
     translate: none;
   }
 }
+
+/* Keep the layout attached to the live viewport during native live resize. */
+html,
+body,
+#root {
+  min-height: 100%;
+  background-color: var(--page);
+}
+#root {
+  min-height: 100vh;
+}
+:root[data-window-resizing] .app-shell,
+:root[data-window-resizing] .app-shell .sidebar {
+  transition: none !important;
+}
+
+.point-conflicts td[data-conflict-cell="true"] {
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  color: var(--danger);
+  font-weight: 700;
+}
+
+.point-default-warnings td[data-conflict-cell="true"] {
+  background: color-mix(in srgb, #d09b2b 18%, transparent);
+  color: var(--ink);
+}
+.point-default-warnings {
+  border-color: color-mix(in srgb, #d09b2b 45%, transparent);
+}
+.point-default-warnings h4,
+.point-default-warnings p {
+  color: var(--ink);
+}

@@ -110,6 +110,7 @@ export type Workspace = {
   activeTemplate: string;
 };
 export type NetworkEvent = {
+  elapsedMs?: number;
   connectionId: string;
   kind: string;
   peer: string;

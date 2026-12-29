@@ -1,0 +1,474 @@
+.case-detail-heading {
+  flex-wrap: wrap;
+}
+.case-detail-heading > div {
+  min-width: 128px;
+  overflow-wrap: anywhere;
+}
+.case-simulation {
+  min-width: 0;
+  margin-bottom: 16px;
+  overflow: hidden;
+  font-size: 12px;
+  container-type: inline-size;
+  font-variant-numeric: tabular-nums;
+}
+.simulation-tabs {
+  display: flex;
+  align-items: stretch;
+}
+.simulation-tabs button {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  min-height: 46px;
+  padding: 10px 16px;
+  gap: 9px;
+  color: var(--ink);
+  font-size: 13px;
+}
+.simulation-tabs button + button {
+  border-inline-start: 1px solid var(--border);
+}
+.simulation-tabs button:hover {
+  background: var(--hover);
+}
+.simulation-tabs button[aria-expanded="true"] {
+  background: var(--accent-soft);
+}
+.simulation-tabs button svg,
+.simulation-tabs button span {
+  color: var(--muted);
+}
+.simulation-tabs button svg:last-child {
+  transition: transform 0.16s ease-out;
+}
+.simulation-tabs button[aria-expanded="true"] svg:last-child {
+  transform: rotate(180deg);
+}
+.simulation-tabs button span {
+  margin-inline-start: auto;
+  font-size: 12px;
+}
+.simulation-tabs button[data-configured="true"] span,
+.simulation-tabs button[data-configured="true"] svg:first-child,
+.simulation-tabs button[aria-expanded="true"] strong {
+  color: var(--accent-hover);
+}
+.simulation-body,
+.simulation-status {
+  padding: 16px;
+  border-top: 1px solid var(--border);
+}
+.simulation-body fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.simulation-check {
+  display: inline-flex;
+  white-space: nowrap;
+  align-items: center;
+  gap: 7px;
+  width: fit-content;
+  font-weight: 600;
+}
+.simulation-check input {
+  accent-color: var(--accent);
+  width: 15px;
+  height: 15px;
+  margin: 0;
+}
+.simulation-grid {
+  display: grid;
+  grid-template-columns: minmax(218px, 1fr) minmax(124px, 0.7fr) minmax(
+      218px,
+      1fr
+    );
+  gap: 12px;
+  align-items: end;
+}
+.simulation-wide {
+  grid-column: span 2;
+}
+.fleet-binding {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  color: var(--muted);
+}
+.fleet-binding label {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+}
+.fleet-binding label select {
+  max-width: 245px;
+  color: var(--ink);
+  background-color: var(--bg);
+}
+.fleet-binding span {
+  flex: 1 1 210px;
+  line-height: 1.6;
+}
+.simulation-grid:has(.simulation-wide) {
+  grid-template-columns:
+    minmax(0, 1fr) minmax(0, 1fr) minmax(135px, 0.65fr)
+    auto;
+}
+.simulation-grid > label,
+.schedule-end {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+.simulation-grid > label {
+  color: var(--muted);
+}
+.simulation-grid input:not([type="checkbox"]),
+.simulation-grid select,
+.scenario-pick select {
+  min-width: 0;
+  width: 100%;
+  color: var(--ink);
+}
+.simulation-grid :is(input, select):not([type="checkbox"]),
+.scenario-table :is(input, select),
+.scenario-pick select {
+  background-color: var(--bg);
+  color: var(--ink);
+}
+.schedule-end span {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  color: var(--muted);
+}
+.simulation-grid button,
+.scenario-pick button {
+  height: 36px;
+}
+.simulation-body .simulation-help,
+.simulation-warning {
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--muted);
+  margin: 0;
+}
+.simulation-body .simulation-warning[role="alert"] {
+  color: var(--danger);
+}
+.fleet-preview,
+.simulation-next,
+.scenario-toolbar,
+.simulation-footer,
+.simulation-status {
+  display: flex;
+  align-items: center;
+  gap: 8px 14px;
+  flex-wrap: wrap;
+}
+.simulation-status {
+  padding: 10px 16px;
+  color: var(--accent-hover);
+  background-color: var(--accent-soft);
+}
+.simulation-next {
+  gap: 8px;
+}
+.simulation-next svg {
+  color: var(--accent);
+}
+.fleet-preview > span,
+.scenario-toolbar > span,
+.simulation-footer > span {
+  color: var(--muted);
+}
+.fleet-preview > div {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  max-height: 98px;
+  overflow: auto;
+  gap: 5px;
+}
+.fleet-preview code {
+  font-family: var(--mono);
+  background: var(--panel);
+  color: var(--ink);
+  padding: 4px 8px;
+  border-radius: 4px;
+}
+.simulation-footer {
+  justify-content: flex-end;
+  border-top: 1px solid var(--border);
+  margin-top: 14px;
+  padding-top: 12px;
+}
+.scenario-toolbar > span:last-child {
+  margin-left: auto;
+}
+.scenario-timeline {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  padding: 2px;
+}
+.scenario-timeline button {
+  flex-basis: 0;
+  min-width: 120px;
+  min-height: 56px;
+  text-align: left;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: var(--ink);
+  gap: 3px;
+  font-size: 12px;
+}
+.scenario-timeline button[aria-pressed="true"] {
+  border-color: var(--accent);
+}
+.scenario-timeline button span {
+  font-size: 11px;
+}
+.scenario-timeline button :is(span, strong),
+.track-heading span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.scenario-pick {
+  display: grid;
+  grid-template-columns: minmax(125px, 1fr) minmax(150px, 1.45fr) auto auto;
+  gap: 10px;
+  align-items: center;
+}
+.scenario-scroll {
+  min-width: 0;
+  max-height: 370px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.scenario-table.console-table {
+  min-width: 100%;
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.scenario-table.console-table :is(th, td) {
+  padding: 7px;
+  text-align: center;
+}
+.scenario-table.console-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
+  font-size: 12px;
+}
+.scenario-table tbody tr:last-child td {
+  border: 0;
+}
+.scenario-table .row,
+.track-heading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.track-heading span {
+  max-width: 130px;
+}
+.scenario-table input,
+.scenario-table select {
+  min-width: 94px;
+  width: 100%;
+  text-align: center;
+}
+.scenario-table td:first-child input {
+  min-width: 118px;
+}
+.scenario-table td:first-child {
+  min-width: 134px;
+}
+.scenario-table td:nth-child(2) {
+  min-width: 128px;
+}
+.scenario-table
+  td:not(:first-child, :nth-child(2), :nth-child(3), :last-child) {
+  min-width: 110px;
+}
+.scenario-table :is(td, th):first-child {
+  position: sticky;
+  left: 0;
+  background: var(--panel);
+}
+.scenario-table th:first-child {
+  z-index: 2;
+}
+.scenario-table input {
+  font-variant-numeric: tabular-nums;
+}
+.scenario-preview {
+  display: flex;
+  gap: 8px 14px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 12px;
+  min-width: 0;
+}
+.scenario-preview .generation-preview {
+  min-width: 0;
+}
+.scenario-preview .generation-preview p {
+  color: var(--muted);
+  margin: 0 0 8px;
+  line-height: 1.7;
+}
+.scenario-preview .generation-preview :is(th, td) {
+  white-space: nowrap;
+  text-align: left;
+}
+.scenario-preview .generation-preview th {
+  font-size: 12px;
+  position: sticky;
+  top: 0;
+}
+.scenario-preview .generation-preview :is(th, td):first-child {
+  position: sticky;
+  left: 0;
+  background: var(--panel);
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.scenario-preview .generation-preview th:first-child {
+  z-index: 2;
+}
+.scenario-preview .simulation-warning {
+  overflow-wrap: anywhere;
+}
+.scenario-timeline button:disabled {
+  opacity: 1;
+}
+.simulation-body fieldset:disabled .scenario-table :is(input, select) {
+  /* Keep live readings legible over the disabled input utility. */
+  opacity: 1 !important;
+  color: var(--ink);
+  -webkit-text-fill-color: var(--ink);
+  background: transparent !important;
+  border-color: transparent;
+  box-shadow: none;
+  cursor: default;
+}
+.scenario-table .track-heading + small {
+  white-space: normal;
+  max-width: 140px;
+  margin-inline: auto;
+}
+@container (max-width: 780px) {
+  .scenario-table.console-table :is(th, td) {
+    padding: 6px 4px;
+  }
+  .scenario-table.console-table :is(input, select) {
+    min-width: 76px;
+    padding-inline: 6px;
+  }
+  .scenario-table.console-table select {
+    padding-right: 21px;
+    background-position:
+      right 11px center,
+      right 6px center;
+  }
+  .scenario-table.console-table td:first-child {
+    min-width: 92px;
+  }
+  .scenario-table.console-table td:nth-child(2) {
+    min-width: 104px;
+  }
+  .scenario-table.console-table
+    td:not(:first-child, :nth-child(2), :nth-child(3), :last-child) {
+    min-width: 88px;
+  }
+  .scenario-table.console-table td:last-child {
+    width: 94px;
+  }
+  .track-heading span {
+    max-width: 78px;
+  }
+}
+.case-detail-heading,
+.project-console .console-error {
+  scroll-margin-top: 80px;
+}
+.simulation-body button:focus-visible,
+.simulation-tabs button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.simulation-body fieldset:disabled input,
+.simulation-body fieldset:disabled select {
+  opacity: 0.8;
+}
+.scenario-table td:last-child {
+  white-space: nowrap;
+  width: 112px;
+}
+.scenario-signal-value {
+  display: inline-block;
+  max-width: 240px;
+}
+.scenario-signal-value small {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+@container (max-width: 680px) {
+  .simulation-tabs button {
+    padding: 8px 10px;
+    gap: 6px;
+    font-size: 12px;
+  }
+  .simulation-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .simulation-grid:has(.simulation-wide) {
+    grid-template-columns: minmax(0, 1fr) 150px;
+  }
+  .simulation-grid:has(.simulation-wide) > button {
+    grid-column: 2;
+  }
+  .scenario-pick {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .scenario-pick button {
+    justify-self: start;
+  }
+}
+@container (max-width: 535px) {
+  .simulation-tabs button span {
+    display: none;
+  }
+  .simulation-tabs button svg:last-child {
+    margin-left: auto;
+  }
+  .simulation-grid,
+  .simulation-grid:has(.simulation-wide) {
+    grid-template-columns: 1fr;
+  }
+  .simulation-grid:has(.simulation-wide) > button,
+  .simulation-wide {
+    grid-column: auto;
+  }
+}

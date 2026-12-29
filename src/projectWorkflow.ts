@@ -13,6 +13,15 @@ import { caseConnectionIds } from "./projectModel";
 export const BLANK_TEMPLATE_ID = "__sendp_blank_template__";
 
 export const EXCEL_TEMPLATE_ID = "__sendp_excel_template__";
+export const PROJECT_PACKET_TEMPLATE_ID = "__sendp_project_packet_template__";
+
+export function projectPacketSources(ws: Workspace) {
+  return (ws.projects ?? []).flatMap((project) => {
+    const template = ws.templates.find((t) => t.id === project.templateId);
+    return template?.fields.length ? [{ project, template }] : [];
+  });
+}
+
 export function projectTemplateOptions(_ws: Workspace) {
   return [
     {
@@ -24,6 +33,12 @@ export function projectTemplateOptions(_ws: Workspace) {
       id: EXCEL_TEMPLATE_ID,
       name: "Excel 信号表模板",
       description: "需要上传 Excel 信号表，支持 Sheet 选择和列映射。",
+    },
+    {
+      id: PROJECT_PACKET_TEMPLATE_ID,
+      name: "复刻已有项目动态报文",
+      description:
+        "从已有项目复制字段、变量、动态时间、长度与校验规则及点表绑定，创建后独立编辑。",
     },
   ];
 }
@@ -98,13 +113,31 @@ export function createProjectWorkspace(
   ws: Workspace,
   name: string,
   sourceId: string,
+  sourceProjectId?: string,
 ) {
   if (!name.trim()) throw new Error("请填写项目名称。");
   if ((ws.projects?.length ?? 0) >= 100 || ws.templates.length >= 100)
     throw new Error("项目或报文构造已达到 100 个上限。");
-  if (![BLANK_TEMPLATE_ID, EXCEL_TEMPLATE_ID].includes(sourceId))
-    throw new Error("请选择空模板或Excel信号表模板。");
-  const source: Template = {
+  if (
+    ![
+      BLANK_TEMPLATE_ID,
+      EXCEL_TEMPLATE_ID,
+      PROJECT_PACKET_TEMPLATE_ID,
+    ].includes(sourceId)
+  )
+    throw new Error("请选择有效的项目模板。");
+  const projectSource =
+    sourceId === PROJECT_PACKET_TEMPLATE_ID
+      ? projectPacketSources(ws).find(
+          ({ project }) => project.id === sourceProjectId,
+        )
+      : undefined;
+  if (sourceId === PROJECT_PACKET_TEMPLATE_ID && !projectSource)
+    throw new Error(
+      "请选择已配置动态报文的来源项目，源项目可能已被删除或修改。",
+    );
+  if (projectSource) validateTemplate(projectSource.template);
+  const source: Template = projectSource?.template ?? {
     id: sourceId,
     name: sourceId === BLANK_TEMPLATE_ID ? "空模板" : "Excel 信号表模板",
     mode: sourceId === BLANK_TEMPLATE_ID ? "manual" : "excel",

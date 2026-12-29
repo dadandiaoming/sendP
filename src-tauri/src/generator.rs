@@ -8,9 +8,29 @@ use time::{OffsetDateTime, UtcOffset};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "lowercase")]
 pub enum Rule {
-    Constant { value: String },
-    Random { min: String, max: String },
-    Function { code: String },
+    Constant {
+        value: String,
+    },
+    Random {
+        min: String,
+        max: String,
+    },
+    Function {
+        code: String,
+    },
+    Timeline {
+        repeat: bool,
+        #[serde(default, rename = "intervalMs")]
+        interval_ms: u64,
+        stages: Vec<Stage>,
+    },
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Stage {
+    pub duration_ms: u64,
+    pub value: String,
+    pub linear: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -89,9 +109,62 @@ fn numeric_text(value: Dynamic, kind: &str) -> Result<String, String> {
     }
     Err("函数须返回有限数值、数值字符串或布尔值。".into())
 }
-fn evaluate(target: &Target, engine: &Engine, ctx: Context) -> Result<String, String> {
+// Interpolate integer endpoints in i128. A signed or unsigned 64-bit signal must
+// not take a round trip through a JavaScript number or an f64.
+fn timeline(
+    target: &Target,
+    stages: &[Stage],
+    repeat: bool,
+    interval_ms: u64,
+    elapsed: u64,
+) -> Result<String, String> {
+    if !(1..=64).contains(&stages.len()) {
+        return Err("场景需包含 1–64 个阶段".into());
+    }
+    let mut total = 0;
+    for stage in stages {
+        if !(10..=86_400_000).contains(&stage.duration_ms) || stage.value.len() > 128 {
+            return Err("场景时长或信号值无效".into());
+        }
+        total += stage.duration_ms;
+        if total > 86_400_000 {
+            return Err("场景单轮时长不能超过 24 小时".into());
+        }
+        encode(&stage.value, &target.kind, &target.endian)?;
+    }
+    let mut t = if repeat { elapsed % total } else { elapsed };
+    for (index, stage) in stages.iter().enumerate() {
+        if t >= stage.duration_ms {
+            t -= stage.duration_ms;
+            continue;
+        }
+        // Hold the target for the last sample period. Otherwise the final
+        // recovery value would be reached only after the scenario had stopped.
+        let ramp = stage.duration_ms.saturating_sub(interval_ms);
+        if index == 0 || !stage.linear || target.kind == "bool" || t >= ramp {
+            return Ok(stage.value.clone());
+        }
+        let from = &stages[index - 1].value;
+        if target.kind.starts_with('f') {
+            let start = from.parse::<f64>().map_err(|_| "场景起点无效")?;
+            let end = stage.value.parse::<f64>().map_err(|_| "场景终点无效")?;
+            let f = t as f64 / ramp as f64;
+            return Ok((start * (1.0 - f) + end * f).to_string());
+        }
+        let start = packet::integer(from)?;
+        let end = packet::integer(&stage.value)?;
+        return Ok((start + (end - start) * i128::from(t) / i128::from(ramp)).to_string());
+    }
+    Ok(stages.last().unwrap().value.clone())
+}
+fn evaluate(target: &Target, engine: Option<&Engine>, ctx: Context) -> Result<String, String> {
     match &target.rule {
         Rule::Constant { value } => Ok(value.clone()),
+        Rule::Timeline {
+            repeat,
+            stages,
+            interval_ms,
+        } => timeline(target, stages, *repeat, *interval_ms, ctx.elapsed_ms),
         Rule::Random { min, max } => {
             if target.kind.starts_with('f') {
                 let lo: f64 = min.parse().map_err(|_| "随机下限无效")?;
@@ -120,6 +193,7 @@ fn evaluate(target: &Target, engine: &Engine, ctx: Context) -> Result<String, St
             }
         }
         Rule::Function { code } => {
+            let engine = engine.ok_or("函数引擎未初始化")?;
             if code.is_empty() || code.len() > 8192 {
                 return Err("函数代码须为 1–8192 字节".into());
             }
@@ -246,12 +320,15 @@ pub fn apply(fields: &mut [Field], targets: &[Target], ctx: Context) -> Result<(
     let offset = UtcOffset::from_whole_seconds(i32::from(ctx.offset_minutes) * 60)
         .map_err(|e| e.to_string())?;
     let local = ctx.now.checked_to_offset(offset).ok_or("时间偏移超限")?;
-    let engine = engine(local);
+    let engine = targets
+        .iter()
+        .any(|t| matches!(t.rule, Rule::Function { .. }))
+        .then(|| engine(local));
     let mut bodies: HashMap<String, Vec<u8>> = HashMap::new();
     let mut assigned: HashMap<(String, usize), (u8, u8)> = HashMap::new();
     for target in targets {
         let result = (|| {
-            let value = evaluate(target, &engine, ctx)?;
+            let value = evaluate(target, engine.as_ref(), ctx)?;
             let encoded = encode(&value, &target.kind, &target.endian)?;
             let field = find(fields, &target.field_id).ok_or("生成信号对应字段已不存在")?;
             if field.kind == "hex" {
@@ -337,6 +414,69 @@ mod tests {
             default_value: "10".into(),
             rule: Rule::Function { code: code.into() },
         }
+    }
+    #[test]
+    fn scenario_boundaries_recovery_repeat_and_byte_sharing() {
+        let mut signal = target("bool", "");
+        signal.byte_offset = 0;
+        signal.bit = 2;
+        signal.rule = Rule::Timeline {
+            repeat: true,
+            interval_ms: 50,
+            stages: ["0", "1", "0"]
+                .map(|v| Stage {
+                    value: v.into(),
+                    duration_ms: 500,
+                    linear: false,
+                })
+                .to_vec(),
+        };
+        for (elapsed_ms, expected) in [
+            (0, "A0"),
+            (499, "A0"),
+            (500, "A4"),
+            (999, "A4"),
+            (1000, "A0"),
+            (2000, "A4"),
+        ] {
+            let mut input = field();
+            apply(
+                &mut input,
+                &[signal.clone()],
+                Context {
+                    elapsed_ms,
+                    ..context(0)
+                },
+            )
+            .unwrap();
+            assert!(input[0].value.starts_with(expected), "t={elapsed_ms}");
+        }
+    }
+    #[test]
+    fn scenario_interpolation_is_exact_and_checks_future_values_before_sending() {
+        let mut stages = ["18446744073709551615", "18446744073709551611"].map(|v| Stage {
+            value: v.into(),
+            duration_ms: 100,
+            linear: true,
+        });
+        let signal = target("u64", "");
+        assert_eq!(
+            timeline(&signal, &stages, false, 20, 140).unwrap(),
+            "18446744073709551613"
+        );
+        assert_eq!(
+            timeline(&signal, &stages, false, 20, 180).unwrap(),
+            "18446744073709551611"
+        );
+        stages[1].value = "-1".into();
+        assert!(timeline(&signal, &stages, false, 20, 0).is_err());
+        stages[0].value = "1.5".into();
+        assert_eq!(
+            timeline(&target("f32", ""), &stages, false, 20, 140).unwrap(),
+            "0.25"
+        );
+        stages[1].duration_ms = 0;
+        assert!(timeline(&target("f32", ""), &stages, false, 20, 0).is_err());
     }
     #[test]
     fn custom_functions_are_evaluated_per_frame_and_preserve_other_bits() {

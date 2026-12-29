@@ -9,31 +9,53 @@ export default function SignalImportConflicts({
   conflicts,
   file,
   sheet,
+  category = "location",
 }: {
   conflicts: LocationConflict[];
   file: string;
   sheet: string;
+  category?: "location" | "default";
 }) {
   const [page, setPage] = useState(0);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState("");
   const rows = useMemo(
     () =>
-      conflicts.flatMap((c) => c.signals.map((signal) => ({ ...c, signal }))),
+      conflicts.flatMap((c, groupIndex) =>
+        c.signals.map((signal) => ({ ...c, signal, groupIndex })),
+      ),
     [conflicts],
   );
   if (!conflicts.length) return null;
+  const defaults = category === "default";
   return (
-    <section className="point-conflicts" aria-label="位置冲突明细">
-      <h4>位置重复，不能导入</h4>
-      <p role="alert">
-        工作表「{sheet}」中有 {conflicts.length} 组重复位置，涉及 {rows.length}{" "}
-        行信号。相同包
-        ID、相同字节偏移下，位偏移必须不同；默认值相同也不能重复。 请修正 Excel
-        后重新选择文件并检查。
-      </p>
+    <section
+      className={`point-conflicts ${defaults ? "point-default-warnings" : ""}`}
+      aria-label={defaults ? "默认值冲突明细" : "位置冲突明细"}
+    >
+      <h4>
+        {defaults ? "默认值提示（已按 0 处理，可应用）" : "位置重复，不能导入"}
+      </h4>
+      {defaults ? (
+        <p role="status">
+          工作表「{sheet}」中有 {conflicts.length} 组默认值提示，涉及{" "}
+          {rows.length} 行信号。不同分包复用了同一载荷位置时，建议填写包 ID
+          筛选后重新检查；相同分包内的冲突请核对源表。黄色单元格标记位置和默认值；冲突位已按
+          0 处理，不计为错误，以下列出全部明细，不受前 100 条文字错误限制。
+        </p>
+      ) : (
+        <p role="alert">
+          工作表「{sheet}」中有 {conflicts.length} 组重复位置，涉及{" "}
+          {rows.length} 行信号。同一包 ID 下，UNSIGNED8/16/32、INTEGER8/16/32
+          的字节偏移不能重复，不考虑位偏移。其他类型继续按包
+          ID、字节偏移和位偏移检查位置重复；默认值相同也不能重复。请修正 Excel
+          后重新选择文件并检查。
+        </p>
+      )}
       <p className="help-text">
-        以下字节 / 位偏移均为源 Excel 中的值，空白位偏移按 0 校验。
+        {defaults
+          ? "字节和位列展示发生冲突的实际位置；默认值保留 Excel 原文。"
+          : "以下字节 / 位偏移均为源 Excel 中的值，空白位偏移按 0 校验。"}
       </p>
       <div
         className="point-preview"
@@ -44,6 +66,7 @@ export default function SignalImportConflicts({
           <thead>
             <tr>
               {[
+                "冲突依据",
                 "包 ID",
                 "字节偏移",
                 "位偏移",
@@ -62,18 +85,45 @@ export default function SignalImportConflicts({
           <tbody>
             {rows
               .slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
-              .map(({ packageId, byteOffset, bitOffset, signal }) => (
-                <tr key={signal.row}>
-                  <td>{packageId}</td>
-                  <td>{byteOffset}</td>
-                  <td>{bitOffset}</td>
-                  <td>{signal.vid || "（空）"}</td>
-                  <td>{signal.row}</td>
-                  <td>{signal.name || "—"}</td>
-                  <td>{signal.kind || "（空）"}</td>
-                  <td>{signal.defaultValue || "（空）"}</td>
-                </tr>
-              ))}
+              .map(
+                ({
+                  packageId,
+                  byteOffset,
+                  bitOffset,
+                  byteOnly,
+                  signal,
+                  signals,
+                  groupIndex,
+                }) => (
+                  <tr
+                    key={`${groupIndex}/${byteOnly ? "byte" : "bit"}/${packageId}/${byteOffset}/${bitOffset}/${signal.row}`}
+                  >
+                    <td>
+                      {defaults
+                        ? signals.length === 1
+                          ? "默认值无效，已置0"
+                          : "默认位值冲突，已置0"
+                        : byteOnly
+                          ? "整数起始字节重复"
+                          : "字节/位位置重复"}
+                    </td>
+                    <td>{signal.packageId ?? packageId}</td>
+                    <td data-conflict-cell="true">{byteOffset}</td>
+                    <td data-conflict-cell="true">
+                      {defaults
+                        ? bitOffset
+                        : (signal.rawBitOffset ?? String(bitOffset))}
+                    </td>
+                    <td>{signal.vid || "（空）"}</td>
+                    <td>{signal.row}</td>
+                    <td>{signal.name || "—"}</td>
+                    <td>{signal.kind || "（空）"}</td>
+                    <td data-conflict-cell={defaults ? "true" : undefined}>
+                      {signal.defaultValue || "（空）"}
+                    </td>
+                  </tr>
+                ),
+              )}
           </tbody>
         </table>
       </div>
@@ -105,7 +155,7 @@ export default function SignalImportConflicts({
             setStatus("");
             try {
               const path = await invoke<string | null>("export_document", {
-                name: `${file.replace(/\.[^.]+$/, "")}-位置冲突.json`,
+                name: `${file.replace(/\.[^.]+$/, "")}-${defaults ? "默认值冲突" : "位置冲突"}.json`,
                 content: JSON.stringify(
                   {
                     sourceFile: file,

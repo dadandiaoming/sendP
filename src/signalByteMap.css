@@ -1,0 +1,263 @@
+.signal-byte-map {
+  margin-bottom: 24px;
+  min-width: 0;
+}
+.signal-byte-map .signal-map-heading {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 14px 18px;
+  border: 0;
+  border-radius: 0;
+  background: var(--panel);
+  color: var(--ink);
+  text-align: left;
+}
+.signal-map-heading > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.signal-map-heading strong {
+  font-size: 14px;
+}
+.signal-map-summary {
+  color: var(--muted);
+  font-size: 12px;
+}
+.signal-map-summary em {
+  color: var(--danger);
+  font-style: normal;
+}
+.signal-map-summary svg.is-open {
+  transform: rotate(180deg);
+}
+.signal-map-content {
+  padding: 16px 18px;
+  border-top: 1px solid var(--border);
+}
+.signal-map-help {
+  color: var(--muted);
+  margin: 0 0 16px;
+  max-width: 90ch;
+}
+.signal-map-tools {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.signal-map-tools label {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+}
+.signal-map-search {
+  flex: 1 1 240px;
+}
+.signal-map-tools form {
+  display: flex;
+  gap: 8px;
+  align-items: end;
+}
+.signal-map-tools form input {
+  width: 145px;
+}
+.signal-map-error {
+  color: var(--danger);
+}
+.signal-map-results {
+  margin-top: 12px;
+  max-height: 230px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.signal-map-results > p {
+  padding: 8px 12px;
+  color: var(--muted);
+  margin: 0;
+}
+.signal-map-results button,
+.signal-map-detail button {
+  display: grid;
+  justify-content: stretch;
+  justify-items: start;
+  align-items: start;
+  gap: 4px;
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 10px 12px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--bg);
+  color: var(--ink);
+}
+.signal-map-results button span,
+.signal-map-detail button span,
+.signal-map-detail small {
+  color: var(--muted);
+}
+.signal-map-results button:hover,
+.signal-map-detail button:hover {
+  background: var(--hover);
+}
+.signal-map-results button[aria-pressed="true"],
+.signal-map-detail button[aria-pressed="true"] {
+  background: var(--accent-soft);
+}
+.signal-map-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 14px 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.signal-map-legend .occupied {
+  color: var(--accent-hover);
+}
+.signal-map-legend .selected {
+  color: var(--button-ink);
+  background: var(--accent);
+  padding: 2px 6px;
+  border-radius: 3px;
+}
+.signal-map-legend .conflict {
+  color: var(--danger);
+}
+.signal-map-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 265px;
+  align-items: start;
+  gap: 16px;
+}
+.signal-map-grid-wrap {
+  overflow: auto;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.signal-map-grid {
+  width: 100%;
+  min-width: 480px;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.signal-map-grid th,
+.signal-map-grid td {
+  text-align: center;
+  padding: 3px;
+  border-bottom: 1px solid var(--border);
+}
+.signal-map-grid thead th {
+  background: var(--panel);
+  font-size: 11px;
+  padding: 8px 3px;
+}
+.signal-map-grid th:first-child {
+  width: 90px;
+}
+.signal-map-grid small {
+  display: block;
+  font-size: 10px;
+  color: var(--muted);
+  font-weight: normal;
+}
+.signal-map-grid button {
+  width: 100%;
+  min-height: 32px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  padding: 3px 0;
+  font-size: 11px;
+  background: var(--panel);
+  color: var(--muted);
+}
+.signal-map-grid button.occupied {
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+}
+.signal-map-grid button.conflict {
+  background: var(--error-bg);
+  color: var(--danger);
+  border-color: var(--danger);
+}
+.signal-map-grid button.selected {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: var(--accent);
+  color: var(--button-ink);
+}
+.signal-map-grid button.conflict.selected {
+  background: var(--error-bg);
+  color: var(--danger);
+}
+.signal-map-grid button:hover {
+  border-color: var(--accent);
+}
+.signal-map-grid th button {
+  display: block;
+}
+.signal-map-detail-pager {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.signal-map-detail .signal-map-detail-pager button {
+  display: inline-flex;
+  width: auto;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 5px 8px;
+}
+.signal-map-detail-pager > span {
+  width: 100%;
+  color: var(--muted);
+}
+.signal-map-detail {
+  min-width: 0;
+  max-height: 700px;
+  overflow: auto;
+}
+.signal-map-detail h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+.signal-map-detail > p {
+  color: var(--muted);
+  margin: 0 0 12px;
+}
+.signal-map-detail button {
+  padding-inline: 0;
+}
+.signal-map-pager,
+.signal-map-pager > div {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.signal-map-pager {
+  justify-content: space-between;
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+@media (max-width: 1200px) {
+  .signal-map-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .signal-map-detail {
+    max-height: 300px;
+  }
+}

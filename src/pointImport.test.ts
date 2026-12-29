@@ -353,6 +353,67 @@ describe("bulk deletion of imported signals", () => {
     ws.projects = [project, other];
     return { ws, template, points, project, other };
   }
+  it("keeps Excel fault bits tied to their VID, byte order and base offset on replacement or deletion", () => {
+    const { ws, template, points, project } = fixture();
+    const item = project.cases[0];
+    item.signals = { "point:A": "19", "point:B": "20", "point:C": "0" };
+    item.generators = {};
+    item.scenario = {
+      repeat: true,
+      stages: [
+        { name: "正常", durationMs: 1000, transition: "step" },
+        { name: "故障", durationMs: 1000, transition: "linear" },
+      ],
+      tracks: { "point:A": ["19", "44"], "point:C": ["0", "1"] },
+    };
+    const definitions = caseSignals(
+      template,
+      contextualSignals(points),
+      points,
+    );
+    const payload = buildCasePayload(template, item, definitions);
+    expect(payload.packet.generators).toMatchObject([
+      {
+        id: "A",
+        fieldId: "custom-payload",
+        byteOffset: 0,
+        kind: "u16",
+        endian: "le",
+        rule: {
+          mode: "timeline",
+          stages: [{ value: "19" }, { value: "44", linear: true }],
+        },
+      },
+      { id: "B", byteOffset: 2, rule: { mode: "constant", value: "20" } },
+      {
+        id: "C",
+        byteOffset: 4,
+        bit: 3,
+        kind: "bool",
+        rule: {
+          mode: "timeline",
+          stages: [{ value: "0" }, { value: "1", linear: false }],
+        },
+      },
+    ]);
+    const replacement = structuredClone(points);
+    replacement.signals[0].kind = "INTEGER16";
+    replacement.signals[2].row = 111;
+    const migrated = migratePointCases([item], definitions, replacement);
+    expect(migrated.cases[0].scenario?.tracks).toEqual({
+      "point:C": ["0", "1"],
+    });
+    const partial = removePointSignals(ws, project, template, points, ["C"]);
+    expect(partial.workspace.projects?.[0].cases[0].scenario?.tracks).toEqual({
+      "point:A": ["19", "44"],
+    });
+    const removed = removePointSignals(ws, project, template, points, [
+      "C",
+      "A",
+    ]);
+    expect(removed.workspace.projects?.[0].cases[0].scenario).toBeUndefined();
+    expect(item.scenario.tracks).toHaveProperty("point:C");
+  });
   it("removes selected metadata and case rules without compacting bytes or changing other projects", () => {
     const { ws, template, points, project, other } = fixture();
     const result = removePointSignals(ws, project, template, points, [

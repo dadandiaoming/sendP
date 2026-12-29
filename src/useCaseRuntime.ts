@@ -27,16 +27,24 @@ export function useCaseRuntime(
     runner.active = true;
     let disposed = false;
     let unlisten: (() => void) | undefined;
+    let unlistenAlarm: (() => void) | undefined;
+    if (isTauri()) {
+      void listen("schedule-alarm", () => {
+        if (!disposed) runner.tick();
+      })
+        .then((fn) => {
+          if (disposed) fn();
+          else unlistenAlarm = fn;
+        })
+        .catch(() => {
+          /* The foreground clock also checks due tasks. */
+        });
+    }
     if (isTauri())
       listen<NetworkEvent>("network-event", ({ payload }) => {
         if (!disposed) {
-          runner.receive(payload);
-          if (payload.kind === "tx") {
-            const run = Object.values(runner.engine.runs).find(
-              (r) => r.id === payload.connectionId,
-            );
-            if (run) onTxRef.current?.(payload, run);
-          }
+          const run = runner.receive(payload);
+          if (payload.kind === "tx" && run) onTxRef.current?.(payload, run);
         }
       })
         .then((fn) => {
@@ -48,18 +56,39 @@ export function useCaseRuntime(
           }
         })
         .catch(() => setReady(false));
-    const timer = window.setInterval(() => setNow(Date.now()), 500);
+    const timer = window.setInterval(() => {
+      const at = Date.now();
+      runner.tick(at);
+      setNow(at);
+    }, 500);
     return () => {
       disposed = true;
       mounted.current = false;
       unlisten?.();
+      unlistenAlarm?.();
+      if (isTauri())
+        void invoke("set_schedule_alarm", { at: null }).catch(() => {});
       window.clearInterval(timer);
       runner.dispose();
     };
   }, []);
   const runner = engine.current;
+  const schedules = runner.schedules;
+  const next = Math.min(
+    ...Object.values(schedules).map((plan) => plan.startAt),
+  );
+  useEffect(() => {
+    if (ready && isTauri())
+      void invoke("set_schedule_alarm", {
+        at: Number.isFinite(next) ? next : null,
+      }).catch(() => {});
+  }, [ready, next]);
   return {
     runs: runner.runs,
+    schedules,
+    scheduleEvents: runner.scheduleEvents,
+    arm: runner.arm.bind(runner),
+    stopTrain: runner.stopTrain.bind(runner),
     ready,
     now,
     start: runner.start.bind(runner),

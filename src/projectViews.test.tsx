@@ -4,6 +4,7 @@ import App from "./App";
 import ProjectPicker from "./ProjectPicker";
 import ProjectSettings from "./ProjectSettings";
 import ProjectConsole from "./ProjectConsole";
+import NifiDecoder from "./NifiPacketInspector";
 import { initialWorkspace } from "./types";
 import { newCase } from "./projectModel";
 import { createProjectWorkspace, BLANK_TEMPLATE_ID } from "./projectWorkflow";
@@ -87,6 +88,10 @@ describe("project entry and two-area page rendering", () => {
           view={view}
           runtime={{
             runs: {},
+            schedules: {},
+            scheduleEvents: [],
+            arm: noop,
+            stopTrain: async () => {},
             ready: false,
             now: Date.now(),
             start: async () => {},
@@ -124,5 +129,15 @@ describe("project entry and two-area page rendering", () => {
       if (view === "values") expect(html).toContain("信号值对照");
       if (view === "events") expect(html).toContain("最近运行事件");
     }
+  });
+  it("renders NiFi packet decoder with frame serial filter and Java package ID mapping hint", () => {
+    const { project } = fixture();
+    const html = renderToString(
+      <NifiDecoder projectId={project.id} projectName={project.name} />,
+    );
+    expect(html).toContain('aria-label="查询车号"');
+    expect(html).toContain('aria-label="查询帧序列号"');
+    expect(html).toContain("全量表包 ID = 帧序列号 + 1");
+    expect(html).not.toContain("NaN");
   });
 });

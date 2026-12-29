@@ -2,6 +2,7 @@ import { TrafficRateChart } from "./WorkbenchCharts";
 import type { TrafficSample } from "./workbenchChartData";
 
 const stateColors: Record<string, string> = {
+  scheduled: "var(--rx-ink)",
   active: "var(--online)",
   idle: "var(--muted)",
   completed: "var(--accent)",

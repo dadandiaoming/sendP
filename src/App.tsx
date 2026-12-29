@@ -1,8 +1,11 @@
+import AppUpdates from "./AppUpdates";
 import FieldValueEditor from "./FieldValueEditor";
 import { fieldValuePatch } from "./fieldVariables";
 import EncodingTools from "./EncodingTools";
+import NifiDecoder from "./NifiPacketInspector";
 import { PacketByteChart } from "./WorkbenchCharts";
 import SignalTableImport from "./SignalTableImport";
+import SignalByteMap from "./SignalByteMap";
 import { usePointCatalog } from "./usePointCatalog";
 import { applyPointTable, removePointSignals } from "./pointImport";
 import {
@@ -18,6 +21,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
+  Search,
   Activity,
   Braces,
   Check,
@@ -103,6 +107,12 @@ import { sceneIntent } from "./sceneMotion";
 import { isCaseActive, useCaseRuntime } from "./useCaseRuntime";
 
 const pages = {
+  nifi: {
+    icon: Search,
+    label: "NiFi 原始包解析",
+    description:
+      "结合项目全量表，批量查询 PCAP、ZIP 或原始文件中的 VID、报文时间和十六进制位置。",
+  },
   tools: {
     icon: Braces,
     label: "编码与进制",
@@ -126,7 +136,7 @@ const pages = {
   cases: {
     icon: Layers,
     label: "发送用例",
-    description: "选择信号、保存覆盖值，并指定一个或多个发送地址。",
+    description: "在用例中设置车号批次、定时任务和故障场景。",
   },
   values: {
     icon: Radio,
@@ -308,6 +318,12 @@ export default function App() {
           .map((target) => target.connection.id),
       ),
   );
+  for (const plan of Object.values(runtime.schedules)) {
+    for (const id of plan.connectionIds) caseConnections.add(id);
+  }
+  const hasTasks =
+    Object.values(runtime.runs).some(isCaseActive) ||
+    Object.keys(runtime.schedules).length > 0;
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const activeProject = ws.projects?.find((p) => p.id === activeProjectId);
   const [page, setPageState] = useState<keyof typeof pages>("project");
@@ -325,7 +341,7 @@ export default function App() {
     "configuration",
   );
   const area =
-    page === "tools"
+    page === "tools" || page === "nifi"
       ? toolsArea
       : configurationPages.includes(page)
         ? "configuration"
@@ -334,7 +350,7 @@ export default function App() {
     ++projectEpoch.current;
     transition(
       () => {
-        if (next === "tools") setToolsArea(area);
+        if (next === "tools" || next === "nifi") setToolsArea(area);
         setPageState(next);
         if (next === "workbench" && !preserveMode) setMode("builder");
       },
@@ -342,7 +358,7 @@ export default function App() {
         { area: activeProject ? area : "picker", page },
         {
           area:
-            next === "tools"
+            next === "tools" || next === "nifi"
               ? area
               : configurationPages.includes(next)
                 ? "configuration"
@@ -598,8 +614,8 @@ export default function App() {
       let v: unknown = JSON.parse(await file.text());
       if (typeof v === "object" && v && "version" in v) {
         validateWorkspace(v);
-        if (Object.values(runtime.runs).some(isCaseActive))
-          throw new Error("请先关闭全部连接再导入工作区");
+        if (hasTasks)
+          throw new Error("请先停止运行中的用例并取消定时，再导入工作区。");
         v = await hydratePointTables(v);
         validateWorkspace(v);
         ++projectEpoch.current;
@@ -669,15 +685,29 @@ export default function App() {
       { kind: "project", direction: 1 },
     );
   }
-  function createProject(name: string, templateId: string) {
+  function createProject(
+    name: string,
+    templateId: string,
+    sourceProjectId?: string,
+  ) {
     setProjectNotice("");
     try {
-      const next = createProjectWorkspace(ws, name, templateId);
+      const next = createProjectWorkspace(
+        ws,
+        name,
+        templateId,
+        sourceProjectId,
+      );
       ++projectEpoch.current;
       transition(
         () => {
           setWs(next.workspace);
           setActiveProjectId(next.project.id);
+          setSelected(
+            next.workspace.templates.find(
+              (template) => template.id === next.project.templateId,
+            )?.fields[0]?.id ?? "",
+          );
           setPageState("project");
           setConfigurationError("");
           if (!saveBlocked) setNotice("");
@@ -697,8 +727,13 @@ export default function App() {
     });
   }
   function isDeleteLocked(project: Project) {
-    return Object.entries(runtime.runs).some(
-      ([key, run]) => key.startsWith(`${project.id}/`) && isCaseActive(run),
+    return (
+      Object.keys(runtime.schedules).some((key) =>
+        key.startsWith(`${project.id}/`),
+      ) ||
+      Object.entries(runtime.runs).some(
+        ([key, run]) => key.startsWith(`${project.id}/`) && isCaseActive(run),
+      )
     );
   }
   function deleteProject(project: Project) {
@@ -792,20 +827,28 @@ export default function App() {
   }
   const menuIds = (
     area === "configuration"
-      ? ["project", "connections", "workbench", "review", "tools"]
-      : ["console", "cases", "values", "events", "history", "tools"]
+      ? ["project", "connections", "workbench", "review", "nifi", "tools"]
+      : ["console", "cases", "values", "events", "history", "nifi", "tools"]
   ) as (keyof typeof pages)[];
   const readiness = activeProject ? projectReadiness(ws, activeProject) : null;
   const projectActiveRuns = Object.entries(runtime.runs).filter(
     ([key, run]) =>
       key.startsWith(`${activeProject?.id}/`) && isCaseActive(run),
   );
+  const projectPlans = Object.keys(runtime.schedules).filter((key) =>
+    key.startsWith(`${activeProject?.id}/`),
+  );
+  const projectTasks = new Set([
+    ...projectPlans,
+    ...projectActiveRuns.map(([key]) => key),
+  ]);
   const consoleView =
     page === "cases" || page === "values" || page === "events"
       ? page
       : "overview";
   return (
     <>
+      <AppUpdates blocked={hasTasks} />
       {!activeProject && (
         <ProjectPicker
           ws={ws}
@@ -941,17 +984,20 @@ export default function App() {
                 className={`status-dot ${projectActiveRuns.length ? "live" : ""}`}
               />
               <strong>{projectActiveRuns.length} 个用例执行中</strong>
-              <p>任务在切换页面后持续运行。</p>
-              {projectActiveRuns.length > 0 && (
+              <p>
+                {projectPlans.length
+                  ? `${projectPlans.length} 个定时已启用，退出后取消。`
+                  : "任务在切换页面后持续运行。"}
+              </p>
+              {projectTasks.size > 0 && (
                 <button
                   className="danger-outline"
                   onClick={() => {
-                    for (const [key] of projectActiveRuns)
-                      void runtime.stop(key);
+                    for (const key of projectTasks) void runtime.stop(key);
                   }}
                 >
                   <Square size={13} />
-                  停止项目任务
+                  {projectPlans.length ? "停止并取消定时" : "停止项目任务"}
                 </button>
               )}
             </div>
@@ -1143,6 +1189,12 @@ export default function App() {
                         `已应用项目点表：${table.source.signalCount} 个信号。请检查报文头、分包序号和校验配置后完成检查。`,
                       );
                     }}
+                  />
+                )}
+                {templateMode(t) === "excel" && catalog.table && (
+                  <SignalByteMap
+                    key={catalog.table.source.id}
+                    table={catalog.table}
                   />
                 )}
                 <div className="workbench-grid">
@@ -2198,7 +2250,7 @@ export default function App() {
                       aria-label={`删除 ${template.name}`}
                       disabled={
                         ws.templates.length === 1 ||
-                        Object.values(runtime.runs).some(isCaseActive) ||
+                        hasTasks ||
                         ws.projects?.some((p) => p.templateId === template.id)
                       }
                       onClick={() =>
@@ -2256,6 +2308,16 @@ export default function App() {
                   </details>
                 </div>
               </section>
+            )}
+            {activeProject && (
+              <div hidden={page !== "nifi"}>
+                <NifiDecoder
+                  key={activeProject.id}
+                  projectId={activeProject.id}
+                  projectName={activeProject.name}
+                  projectSignals={catalog.signals}
+                />
+              </div>
             )}
             <div hidden={page !== "tools"}>
               <EncodingTools />
@@ -2412,8 +2474,21 @@ export default function App() {
                   次代表持续，停止按钮随时可用。
                 </p>
                 <p>
-                  5.
-                  在运行事件查看任务状态，在发送历史查看实际写入的内容。发送成功表示本地网络写入成功。
+                  5. 打开用例顶部的「多列车模拟」，填写车号范围（如
+                  0001-0030）和错峰间隔。使用模板车号变量或指定文本字段，TCP
+                  客户端或 UDP 地址的本地端口设为 0。
+                </p>
+                <p>
+                  6.
+                  在「故障场景」中加入信号，设置各阶段的时长和目标值。点击「预览各阶段」可在本机检查组包结果。单轮场景结束后自动停止。
+                </p>
+                <p>
+                  7.
+                  如需定时发送，设置本机启动日期、时间，可选自动停止和每天重复。保存后再点击「启用定时」。请保持应用运行和电脑唤醒，重新打开应用需再次启用。
+                </p>
+                <p>
+                  8.
+                  在运行事件查看任务状态，在发送历史按车号核对实际写入的内容。发送成功表示本地网络写入成功。
                 </p>
                 <p>
                   模板及连接配置自动保存到本机。日志仅保留在当前会话，发送历史有界保存在本地；可导出

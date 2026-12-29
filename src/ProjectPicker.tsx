@@ -1,6 +1,10 @@
 import ThemeControl from "./ThemeControl";
 import ProjectDeleteButton from "./ProjectDeleteButton";
-import { projectTemplateOptions } from "./projectWorkflow";
+import {
+  projectTemplateOptions,
+  projectPacketSources,
+  PROJECT_PACKET_TEMPLATE_ID,
+} from "./projectWorkflow";
 import { useEffect, useState } from "react";
 import {
   ArrowRight,
@@ -38,7 +42,11 @@ export default function ProjectPicker({
 }: {
   ws: Workspace;
   onSelect: (p: Project) => void;
-  onCreate: (name: string, templateId: string) => void;
+  onCreate: (
+    name: string,
+    templateId: string,
+    sourceProjectId?: string,
+  ) => void;
   onImport: () => void;
   onDelete: (project: Project) => void;
   isDeleteLocked: (project: Project) => boolean;
@@ -50,6 +58,14 @@ export default function ProjectPicker({
   const [name, setName] = useState("");
   const sources = projectTemplateOptions(ws);
   const [source, setSource] = useState(sources[0].id);
+  const packetSources = projectPacketSources(ws);
+  const [sourceProjectId, setSourceProjectId] = useState("");
+  const selectedSource = packetSources.find(
+    ({ project }) => project.id === sourceProjectId,
+  );
+  useEffect(() => {
+    if (!selectedSource) setSourceProjectId(packetSources[0]?.project.id ?? "");
+  }, [ws, sourceProjectId]);
   useEffect(() => {
     const available = projectTemplateOptions(ws);
     if (!available.some((t) => t.id === source)) setSource(available[0].id);
@@ -102,12 +118,18 @@ export default function ProjectPicker({
           className="panel project-create-form"
           onSubmit={(e) => {
             e.preventDefault();
-            onCreate(name, source);
+            onCreate(
+              name,
+              source,
+              source === PROJECT_PACKET_TEMPLATE_ID
+                ? sourceProjectId
+                : undefined,
+            );
           }}
         >
           <div>
             <h2>创建一个项目</h2>
-            <p>选择报文配置方式，创建后在项目内独立配置。</p>
+            <p>选择报文配置方式，或从已有项目复刻动态报文，创建后独立配置。</p>
           </div>
           <label>
             项目名称
@@ -138,6 +160,44 @@ export default function ProjectPicker({
               {sources.find((t) => t.id === source)?.description}
             </small>
           </label>
+          {source === PROJECT_PACKET_TEMPLATE_ID && (
+            <label>
+              来源项目
+              {packetSources.length ? (
+                <>
+                  <Select
+                    value={sourceProjectId}
+                    onValueChange={setSourceProjectId}
+                  >
+                    <SelectTrigger className="w-full" aria-label="复刻来源项目">
+                      <SelectValue placeholder="选择来源项目" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {packetSources.map(({ project }) => (
+                        <SelectItem value={project.id} key={project.id}>
+                          {project.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {selectedSource && (
+                    <small className="help-text">
+                      {selectedSource.template.fields.length} 个顶层字段 ·{" "}
+                      {Object.keys(selectedSource.template.variables).length}{" "}
+                      个变量
+                      {selectedSource.template.signalTable
+                        ? ` · 点表 ${selectedSource.template.signalTable.name}`
+                        : ""}
+                    </small>
+                  )}
+                </>
+              ) : (
+                <small className="help-text" role="status">
+                  还没有配置动态报文的项目，请先在已有项目中配置报文字段。
+                </small>
+              )}
+            </label>
+          )}
           <div className="row">
             <Button
               type="button"
@@ -146,7 +206,12 @@ export default function ProjectPicker({
             >
               取消
             </Button>
-            <Button type="submit">
+            <Button
+              type="submit"
+              disabled={
+                source === PROJECT_PACKET_TEMPLATE_ID && !selectedSource
+              }
+            >
               创建并开始配置
               <ArrowRight size={14} />
             </Button>

@@ -1,6 +1,7 @@
 mod framing;
 mod generator;
 mod network;
+mod nifi_import;
 mod packet;
 mod point_import;
 use std::sync::Arc;
@@ -68,15 +69,20 @@ fn preview_field_lengths(request: packet::BuildRequest) -> Vec<packet::FieldLeng
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .manage(Arc::new(network::Network::default()))
         .invoke_handler(tauri::generate_handler![
             point_import::inspect_signal_workbook,
+            point_import::import_decode_catalog,
+            nifi_import::import_nifi_zip,
             point_import::import_signal_workbook,
             export_document,
             export_packet,
             build_packet,
             preview_field_lengths,
             network::next_sequence,
+            network::set_schedule_alarm,
             network::preview_payload,
             network::open_connection,
             network::close_connection,

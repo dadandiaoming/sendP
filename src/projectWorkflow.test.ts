@@ -8,6 +8,8 @@ import {
   BLANK_TEMPLATE_ID,
   projectTemplateOptions,
   EXCEL_TEMPLATE_ID,
+  PROJECT_PACKET_TEMPLATE_ID,
+  projectPacketSources,
 } from "./projectWorkflow";
 import { caseConnectionIds, newCase, newProject } from "./projectModel";
 import {
@@ -19,7 +21,7 @@ import {
 import type { Workspace } from "./types";
 
 describe("project setup workflow", () => {
-  it("offers exactly two modes regardless of existing projects or copied templates", () => {
+  it("offers manual, Excel and existing-project packet templates", () => {
     const ws = initialWorkspace();
     ws.templates.push({
       ...structuredClone(ws.templates[1]),
@@ -33,11 +35,137 @@ describe("project setup workflow", () => {
     ).toEqual([
       [BLANK_TEMPLATE_ID, "空模板"],
       [EXCEL_TEMPLATE_ID, "Excel 信号表模板"],
+      [PROJECT_PACKET_TEMPLATE_ID, "复刻已有项目动态报文"],
     ]);
     expect(next.workspace).toEqual(before);
     expect(() =>
       createProjectWorkspace(ws, "不能复制", ws.templates[0].id),
     ).toThrow("请选择");
+  });
+  it("clones nested dynamic fields and their references without linking edits to the source", () => {
+    const source = createProjectWorkspace(
+      initialWorkspace(),
+      "来源项目",
+      BLANK_TEMPLATE_ID,
+    );
+    const template = source.workspace.templates.find(
+      (t) => t.id === source.project.templateId,
+    )!;
+    const group = field("载荷", "group");
+    group.children = [
+      field("车号", "string", "${trainNumber}"),
+      field("采样时间", "datetime8"),
+    ];
+    const length = field("载荷长度", "length");
+    length.range = [group.id];
+    template.fields = [group, length];
+    template.variables = { trainNumber: "0015", custom: "42" };
+    template.description = "动态协议";
+    source.project.connectionIds = [source.workspace.connections[0].id];
+    source.project.cases = [newCase(source.project)];
+    const before = structuredClone(source.workspace);
+    const next = createProjectWorkspace(
+      source.workspace,
+      "复刻项目",
+      PROJECT_PACKET_TEMPLATE_ID,
+      source.project.id,
+    );
+    const copied = next.workspace.templates.find(
+      (t) => t.id === next.project.templateId,
+    )!;
+    expect(copied.id).not.toBe(template.id);
+    expect(copied.name).toBe("复刻项目 · 报文构造");
+    expect(copied.fields).toEqual(template.fields);
+    expect(copied.fields[0]).not.toBe(template.fields[0]);
+    expect(copied.variables).toEqual(template.variables);
+    expect(next.project.connectionIds).toEqual([]);
+    expect(next.project.cases).toEqual([]);
+    expect(next.project.configured).toBe(false);
+    copied.fields[0].children[0].value = "9999";
+    copied.variables.custom = "99";
+    expect(template.fields[0].children[0].value).toBe("${trainNumber}");
+    expect(template.variables.custom).toBe("42");
+    expect(source.workspace).toEqual(before);
+    expect(() => validateWorkspace(next.workspace)).not.toThrow();
+    const afterDelete = deleteProjectWorkspace(
+      next.workspace,
+      source.project.id,
+    );
+    expect(afterDelete.templates.find((t) => t.id === copied.id)).toEqual(
+      copied,
+    );
+    expect(() => validateWorkspace(afterDelete)).not.toThrow();
+  });
+  it("preserves Excel mode, payload and point-table metadata as an independent snapshot", () => {
+    const source = createProjectWorkspace(
+      initialWorkspace(),
+      "Excel来源",
+      EXCEL_TEMPLATE_ID,
+    );
+    const template = source.workspace.templates.find(
+      (t) => t.id === source.project.templateId,
+    )!;
+    const payload = field("信号载荷", "hex", "00 01");
+    template.fields = [payload];
+    template.profile = "excel-points-v1";
+    template.signalTable = {
+      id: "points",
+      name: "全量表",
+      fieldId: payload.id,
+      baseOffset: 35,
+      endian: "be",
+      payloadLength: 2,
+      signalCount: 1,
+      sourceFile: "points.xlsx",
+      sheet: "全量表",
+    };
+    const result = createProjectWorkspace(
+      source.workspace,
+      "Excel复刻",
+      PROJECT_PACKET_TEMPLATE_ID,
+      source.project.id,
+    );
+    const copy = result.workspace.templates.find(
+      (t) => t.id === result.project.templateId,
+    )!;
+    expect(copy.mode).toBe("excel");
+    expect(copy.profile).toBe("excel-points-v1");
+    expect(copy.signalTable).toEqual(template.signalTable);
+    expect(copy.signalTable).not.toBe(template.signalTable);
+    expect(copy.fields[0].value).toBe("00 01");
+    copy.signalTable!.endian = "le";
+    expect(template.signalTable.endian).toBe("be");
+    expect(() => validateWorkspace(result.workspace)).not.toThrow();
+  });
+  it("requires an available source project with packet fields", () => {
+    const source = createProjectWorkspace(
+      initialWorkspace(),
+      "空项目",
+      BLANK_TEMPLATE_ID,
+    );
+    expect(projectPacketSources(source.workspace)).toEqual([]);
+    expect(() =>
+      createProjectWorkspace(
+        source.workspace,
+        "复刻",
+        PROJECT_PACKET_TEMPLATE_ID,
+        source.project.id,
+      ),
+    ).toThrow("来源项目");
+    expect(() =>
+      createProjectWorkspace(
+        source.workspace,
+        "复刻",
+        PROJECT_PACKET_TEMPLATE_ID,
+        "missing",
+      ),
+    ).toThrow("来源项目");
+    source.workspace.templates.find(
+      (t) => t.id === source.project.templateId,
+    )!.fields = [field("字节", "u8", "1")];
+    expect(
+      projectPacketSources(source.workspace).map(({ project }) => project.id),
+    ).toEqual([source.project.id]);
   });
   it("creates independent empty templates with persisted modes and no point data", () => {
     const ws = initialWorkspace();

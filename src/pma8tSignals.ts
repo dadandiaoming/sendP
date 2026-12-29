@@ -1,6 +1,8 @@
 import source from "./pma8t/template.json";
 export type Pma8tSignal = {
   id: string;
+  packageId?: string;
+  projectCode?: string;
   row: number;
   system: string;
   car: string;

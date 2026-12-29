@@ -1,10 +1,10 @@
 [package]
 name = "sendp"
-version = "0.1.0"
+version = "0.2.7"
 description = "Custom packet construction and network debugging workbench"
 authors = ["SendP"]
 edition = "2021"
-rust-version = "1.80"
+rust-version = "1.90"
 
 [lib]
 name = "sendp_lib"
@@ -32,3 +32,5 @@ rand = "0.8"
 socket2 = "0.6"
 tauri-plugin-dialog = "2"
 rhai = { version = "1.23", features = ["sync", "no_module"] }
+tauri-plugin-updater = "2.12.0"
+tauri-plugin-process = "2.3.1"

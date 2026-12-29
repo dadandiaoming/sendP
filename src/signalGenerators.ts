@@ -2,8 +2,14 @@ import type { CaseSignal, SendCase } from "./projectModel";
 export type SignalGenerator =
   | { mode: "random"; min: string; max: string }
   | { mode: "function"; code: string };
+export type TimelineRule = {
+  mode: "timeline";
+  repeat: boolean;
+  intervalMs: number;
+  stages: { durationMs: number; value: string; linear: boolean }[];
+};
 export type GeneratorRule =
-  SignalGenerator | { mode: "constant"; value: string };
+  SignalGenerator | TimelineRule | { mode: "constant"; value: string };
 export type GeneratorTarget = {
   id: string;
   name: string;
@@ -84,6 +90,8 @@ export function generatorLabel(
   key: string,
   fallback = "",
 ): string {
+  if (item.scenario?.tracks[key])
+    return `场景 · ${item.scenario.stages.length} 阶段`;
   const rule = item.generators?.[key];
   return rule?.mode === "random"
     ? `随机 [${rule.min}, ${rule.max}]`

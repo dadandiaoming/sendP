@@ -83,6 +83,53 @@ describe("actual send history", () => {
     expect(originalHistoryBytes(rows[0])).toEqual(large);
     expect(JSON.stringify(rows).length * 2).toBeLessThanOrEqual(HISTORY_BUDGET);
   });
+  it("keeps cumulative writes on active trains after 100 targets rotate through the last 50 rows", () => {
+    const trains = Array.from({ length: 100 }, (_, i) => ({
+      ...meta,
+      id: "train-" + i,
+      trainNumber: String(i).padStart(4, "0"),
+      payload: {
+        mode: "builder" as const,
+        value: "",
+        encoding: "utf-8",
+        escape: false,
+        suffix: "",
+        packet: {
+          fields: [],
+          variables: { trainNumber: String(i) },
+          sequence: 0,
+        },
+      },
+    }));
+    const live = new WeakMap();
+    let rows: ReturnType<typeof readHistory> = [];
+    for (let cycle = 0; cycle < 2; cycle++)
+      trains.forEach((train, i) => {
+        rows = appendHistory(
+          rows,
+          train,
+          event([i], cycle * 1000 + i),
+          3,
+          live,
+        );
+      });
+    expect(rows).toHaveLength(50);
+    expect(rows.every((row) => row.writes === 6)).toBe(true);
+    rows = appendHistory(rows, trains[0], event([0], 2500), 1, live);
+    expect(rows[0]).toMatchObject({ id: "train-0", writes: 7, firstTime: 0 });
+    rows = appendHistory(
+      rows,
+      { ...trains[0], id: "restart" },
+      event([0], 2600),
+      1,
+      live,
+    );
+    expect(rows[0]).toMatchObject({
+      id: "restart",
+      writes: 1,
+      firstTime: 2600,
+    });
+  });
   it("rejects corrupt storage and renders honest empty or actual-send summaries", () => {
     expect(() => readHistory("not json")).toThrow();
     expect(() =>

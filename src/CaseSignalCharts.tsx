@@ -2,7 +2,7 @@ import { generatorLabel } from "./signalGenerators";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { CaseRun } from "./caseRunner";
-import { isCaseActive } from "./caseRunner";
+import { isCaseActive, targetKey, targetName } from "./caseRunner";
 import type { CaseSignal, SendCase } from "./projectModel";
 import { caseConnectionIds } from "./projectModel";
 import type { Connection } from "./types";
@@ -72,7 +72,7 @@ export default function CaseSignalCharts({
   const [windowMs, setWindowMs] = useState(0);
   const targets = run?.targets ?? (run ? [run] : []);
   const target =
-    targets.find((target) => target.connection.id === (addressId ?? address)) ??
+    targets.find((target) => targetKey(target) === (addressId ?? address)) ??
     targets[0];
   const available = useMemo(
     () =>
@@ -153,12 +153,16 @@ export default function CaseSignalCharts({
     );
   }, [available, search]);
   const addresses = targets.length
-    ? targets.map((t) => t.connection)
+    ? targets.map((t) => ({ id: targetKey(t), name: targetName(t) }))
     : connections.filter(
         (c) => selected && caseConnectionIds(selected.item).includes(c.id),
       );
   const observed =
-    target?.connection.id || addressId || address || addresses[0]?.id || "";
+    (target && targetKey(target)) ||
+    addressId ||
+    address ||
+    addresses[0]?.id ||
+    "";
 
   const casePicker = (
     <label>
@@ -207,7 +211,11 @@ export default function CaseSignalCharts({
       <div className="signal-chart-controls">
         {!caseActions && casePicker}
         <label>
-          {caseActions ? "观察地址（仅切换曲线）" : "目标地址"}
+          {selected?.item.fleet
+            ? "观察列车与地址"
+            : caseActions
+              ? "观察地址（仅切换曲线）"
+              : "目标地址"}
           <Select
             disabled={!selected || !addresses.length}
             value={observed}
