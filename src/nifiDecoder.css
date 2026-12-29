@@ -290,3 +290,10 @@
   color: var(--accent);
   margin-right: 6px;
 }
+
+.nifi-result-table tr[data-hit="true"] {
+  cursor: pointer;
+}
+.nifi-result-table tr[data-hit="true"]:hover {
+  background: var(--row-hover);
+}

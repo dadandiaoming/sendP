@@ -1,6 +1,6 @@
 {
   "name": "sendp",
-  "version": "0.2.10",
+  "version": "0.2.11",
   "private": true,
   "type": "module",
   "scripts": {
@@ -23,6 +23,7 @@
     "@tauri-apps/plugin-updater": "^2.14.1",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
+    "exceljs": "^4.4.0",
     "lucide-react": "^0.468.0",
     "radix-ui": "^1.8.1",
     "react": "^19",

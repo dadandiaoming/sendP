@@ -19,6 +19,15 @@ async fn export_document(
 }
 
 #[tauri::command]
+async fn export_xlsx(
+    app: tauri::AppHandle,
+    name: String,
+    bytes: Vec<u8>,
+) -> Result<Option<String>, String> {
+    save_file(app, name, "Excel 工作簿", "xlsx", bytes).await
+}
+
+#[tauri::command]
 async fn export_packet(app: tauri::AppHandle, bytes: Vec<u8>) -> Result<Option<String>, String> {
     if bytes.is_empty() || bytes.len() > packet::MAX_PACKET {
         return Err("导出报文须为 1 字节至 1 MiB".into());
@@ -79,6 +88,7 @@ pub fn run() {
             point_import::import_signal_workbook,
             export_document,
             export_packet,
+            export_xlsx,
             build_packet,
             preview_field_lengths,
             network::next_sequence,

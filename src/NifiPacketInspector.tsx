@@ -344,7 +344,52 @@ export default function NifiDecoder({
       setBusy(false);
     }
   }
+  const [exporting, setExporting] = useState(false);
+  const [exportStatus, setExportStatus] = useState("");
+  async function exportResults() {
+    setExporting(true);
+    setExportStatus("");
+    try {
+      const { resultWorkbook } = await import("./nifiExcel");
+      const bytes = await resultWorkbook(visible);
+      const name =
+        "SendP-解析结果-" +
+        new Date().toISOString().replace(/[:.]/g, "-") +
+        ".xlsx";
+      if (isTauri()) {
+        const path = await invoke<string | null>("export_xlsx", {
+          name,
+          bytes: Array.from(bytes),
+        });
+        if (!path) return;
+      } else {
+        const url = URL.createObjectURL(
+          new Blob([bytes], {
+            type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          }),
+        );
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = name;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+      }
+      setExportStatus(`已导出 ${visible.length} 条结果`);
+    } catch (e) {
+      setExportStatus(`导出失败：${String(e)}`);
+    } finally {
+      setExporting(false);
+    }
+  }
+  function showResult(r: NifiBatchResult) {
+    if (r.status !== "ok" || r.offset === undefined) return;
+    setSelected(r);
+    setHexPage(Math.floor(r.offset / hexPageSize));
+    setResultsOpen(false);
+    setDetailOpen(true);
+  }
   async function search() {
+    setExportStatus("");
     setError("");
     setNotice("");
     setProgress("");
@@ -1004,6 +1049,18 @@ export default function NifiDecoder({
                     ]}
                   />
                 </div>
+                <div className="nifi-toolbar">
+                  <Button
+                    variant="outline"
+                    disabled={exporting || !visible.length}
+                    onClick={exportResults}
+                  >
+                    <FileSpreadsheet size={16} />
+                    {exporting ? "正在导出…" : "导出 Excel"}（{visible.length}{" "}
+                    条）
+                  </Button>
+                  <span role="status">{exportStatus}</span>
+                </div>
                 <div className="nifi-table-wrap">
                   <table className="nifi-table nifi-result-table">
                     <thead>
@@ -1026,6 +1083,8 @@ export default function NifiDecoder({
                         .map((r) => (
                           <tr
                             key={`${r.sourceIndex}/${r.frameIndex}/${r.vid}`}
+                            data-hit={r.status === "ok"}
+                            onClick={() => showResult(r)}
                             data-selected={selected === r}
                           >
                             <td>
@@ -1054,13 +1113,9 @@ export default function NifiDecoder({
                                 <Button
                                   variant="ghost"
                                   size="sm"
-                                  onClick={() => {
-                                    setSelected(r);
-                                    setHexPage(
-                                      Math.floor(r.offset! / hexPageSize),
-                                    );
-                                    setResultsOpen(false);
-                                    setDetailOpen(true);
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    showResult(r);
                                   }}
                                   aria-label={`定位 ${r.vid} 在 ${r.fileName} 的十六进制位置`}
                                 >
