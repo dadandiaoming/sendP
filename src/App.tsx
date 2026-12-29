@@ -251,6 +251,7 @@ function JsonEditor({
   );
 }
 export default function App() {
+  const [updateTarget, setUpdateTarget] = useState<HTMLDivElement | null>(null);
   const [sidebarExpanded, setSidebarExpanded] = useState(() => {
     try {
       return localStorage.getItem("sendp.sidebar.v1") !== "collapsed";
@@ -848,7 +849,7 @@ export default function App() {
       : "overview";
   return (
     <>
-      <AppUpdates blocked={hasTasks} />
+      <AppUpdates blocked={hasTasks} target={updateTarget} />
       {!activeProject && (
         <ProjectPicker
           ws={ws}
@@ -859,6 +860,7 @@ export default function App() {
           isDeleteLocked={isDeleteLocked}
           error={notice}
           status={projectNotice}
+          headerActions={<div ref={setUpdateTarget} />}
         />
       )}
       <div
@@ -907,7 +909,10 @@ export default function App() {
               发送控制台
             </button>
           </div>
-          <ThemeControl />
+          <div className="app-header-actions">
+            {activeProject && <div ref={setUpdateTarget} />}
+            <ThemeControl />
+          </div>
         </header>
         <aside
           id="project-sidebar"

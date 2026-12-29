@@ -151,7 +151,7 @@ export default function NifiDecoder({
   const [selected, setSelected] = useState<NifiBatchResult>();
   const [hexPage, setHexPage] = useState(0);
   const [detailOpen, setDetailOpen] = useState(false);
-  const [missingDialog, setMissingDialog] = useState(false);
+  const [resultsOpen, setResultsOpen] = useState(false);
   const activeSignals = catalog?.signals ?? projectSignals;
   useEffect(() => {
     let stale = false;
@@ -174,7 +174,7 @@ export default function NifiDecoder({
     setVids([]);
     setSelected(undefined);
     setDetailOpen(false);
-    setMissingDialog(false);
+    setResultsOpen(false);
     setSerialFilter("all");
     setResultPage(0);
   }
@@ -376,7 +376,7 @@ export default function NifiDecoder({
       setSelected(first);
       setHexPage(Math.floor((first?.offset ?? 0) / hexPageSize));
       setDetailOpen(Boolean(first));
-      setMissingDialog(!first && next.some((r) => r.status === "absent"));
+      setResultsOpen(!first && next.length > 0);
     } catch (e) {
       clearResults();
       setError(String(e));
@@ -510,7 +510,7 @@ export default function NifiDecoder({
         <div className="panel-heading">
           <div>
             <FileSpreadsheet size={18} />
-            <h2 id="nifi-catalog-title">1. 项目解析全量表</h2>
+            <h2 id="nifi-catalog-title">项目解析全量表</h2>
           </div>
           <Button
             variant="outline"
@@ -641,7 +641,7 @@ export default function NifiDecoder({
         <div className="panel-heading">
           <div>
             <FileArchive size={18} />
-            <h2 id="nifi-files-title">2. 导入 NiFi / PCAP / ZIP</h2>
+            <h2 id="nifi-files-title">原始报文文件</h2>
           </div>
           <Button
             variant="outline"
@@ -841,7 +841,7 @@ export default function NifiDecoder({
         <div className="panel-heading">
           <div>
             <Search size={18} />
-            <h2 id="nifi-query-title">3. 批量查询 VID</h2>
+            <h2 id="nifi-query-title">批量查询 VID</h2>
           </div>
         </div>
         <div className="nifi-grid">
@@ -898,6 +898,11 @@ export default function NifiDecoder({
             <Search size={16} />
             {busy ? "处理中…" : "批量解析全部文件"}
           </Button>
+          {results.length > 0 && (
+            <Button variant="outline" onClick={() => setResultsOpen(true)}>
+              查看本次结果（{results.length}）
+            </Button>
+          )}
           <span className="help-text">
             每次最多 1000 个 VID；重复输入自动去重。
           </span>
@@ -929,175 +934,184 @@ export default function NifiDecoder({
       )}
       {results.length > 0 && (
         <>
-          <section
-            className="panel nifi-section"
-            aria-labelledby="nifi-results-title"
-          >
-            <div className="panel-heading">
-              <h2 id="nifi-results-title">解析结果</h2>
-              <span>
-                {hitCount} 条命中 · {absentCount} 条不在包内 · 共{" "}
-                {results.length} 条
-              </span>
-            </div>
-            <details>
-              <summary>逐 VID 汇总（{vids.length} 个信号）</summary>
-              <ul className="nifi-summary">
-                {summary.map((s) => (
-                  <li key={s.vid}>
-                    <code>{s.vid}</code>
-                    <span>
-                      {s.count
-                        ? `在 ${s.files?.size} 个文件中找到 ${s.count} 条记录`
-                        : "未找到可解析值，请查看逐包状态和失败文件"}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </details>
-            <div className="nifi-grid">
-              <Choice
-                label="结果筛选"
-                value={filter}
-                onChange={(v) => {
-                  setFilter(v);
-                  setResultPage(0);
-                }}
-                options={[
-                  { value: "all", label: "全部结果（含不在包内）" },
-                  { value: "hits", label: "仅显示找到的值" },
-                  { value: "other", label: "仅显示未命中 / 异常" },
-                ]}
-              />
-              <Choice
-                label="结果帧序列号筛选"
-                value={serialFilter}
-                onChange={(v) => {
-                  setSerialFilter(v);
-                  setResultPage(0);
-                }}
-                options={[
-                  { value: "all", label: "全部帧序列号" },
-                  ...resultSerialIds.map((id) => ({
-                    value: String(id),
-                    label: `帧序列号 ${id}（包 ID ${id + 1}）`,
-                  })),
-                ]}
-              />
-              <Choice
-                label="来源文件"
-                value={fileFilter}
-                onChange={(v) => {
-                  setFileFilter(v);
-                  setResultPage(0);
-                }}
-                options={[
-                  { value: "all", label: "全部文件" },
-                  ...sources.map((s, i) => ({
-                    value: String(i),
-                    label: s.name,
-                  })),
-                ]}
-              />
-            </div>
-            <div className="nifi-table-wrap">
-              <table className="nifi-table nifi-result-table">
-                <thead>
-                  <tr>
-                    <th>VID / 信号</th>
-                    <th>NiFi 文件 / 包</th>
-                    <th>车号</th>
-                    <th>报文时间</th>
-                    <th>解析值</th>
-                    <th>十六进制位置</th>
-                    <th>状态</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visible
-                    .slice(resultPage * pageSize, (resultPage + 1) * pageSize)
-                    .map((r) => (
-                      <tr
-                        key={`${r.sourceIndex}/${r.frameIndex}/${r.vid}`}
-                        data-selected={selected === r}
-                      >
-                        <td>
-                          <code>{r.vid}</code>
-                          <small>{r.signal?.name}</small>
-                        </td>
-                        <td className="nifi-file-name">
-                          {r.fileName}
-                          <CaptureDetails
-                            frame={sources[r.sourceIndex]?.frames[r.frameIndex]}
-                          />
-                          <small>
-                            文件内第 {r.frameIndex + 1} 包 · 帧序列号{" "}
-                            {r.frameSerialId}（包 ID {r.packageId}）
-                          </small>
-                        </td>
-                        <td>{r.train}</td>
-                        <td className="nifi-time">{r.timestamp}</td>
-                        <td>
-                          <strong>{r.value ?? "—"}</strong>
-                        </td>
-                        <td>
-                          {r.status === "ok" ? (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => {
-                                setSelected(r);
-                                setHexPage(Math.floor(r.offset! / hexPageSize));
-                                setDetailOpen(true);
-                              }}
-                              aria-label={`定位 ${r.vid} 在 ${r.fileName} 的十六进制位置`}
-                            >
-                              0x{r.offset!.toString(16).toUpperCase()} /{" "}
-                              {r.offset}
-                              {r.signal?.kind === "BOOLEAN1"
-                                ? ` · bit ${r.signal.bit}`
-                                : ""}
-                            </Button>
-                          ) : (
-                            "—"
-                          )}
-                          <small>
-                            <code>{r.hex}</code>
-                          </small>
-                        </td>
-                        <td data-status={r.status}>{r.message}</td>
-                      </tr>
+          <Dialog open={resultsOpen} onOpenChange={setResultsOpen}>
+            <DialogContent className="nifi-detail-dialog">
+              <DialogHeader className="nifi-detail-header">
+                <DialogTitle>批量解析结果</DialogTitle>
+                <DialogDescription>
+                  {hitCount} 条命中 · {absentCount} 条信号不在对应包里面 · 共{" "}
+                  {results.length} 条
+                </DialogDescription>
+              </DialogHeader>
+              <div className="nifi-section nifi-detail-body">
+                <details>
+                  <summary>逐 VID 汇总（{vids.length} 个信号）</summary>
+                  <ul className="nifi-summary">
+                    {summary.map((s) => (
+                      <li key={s.vid}>
+                        <code>{s.vid}</code>
+                        <span>
+                          {s.count
+                            ? `在 ${s.files?.size} 个文件中找到 ${s.count} 条记录`
+                            : "未找到可解析值，请查看逐包状态和失败文件"}
+                        </span>
+                      </li>
                     ))}
-                  {!visible.length && (
-                    <tr>
-                      <td colSpan={7}>当前筛选下没有结果。</td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-            <div className="nifi-toolbar">
-              <Button
-                variant="outline"
-                disabled={resultPage === 0}
-                onClick={() => setResultPage((p) => p - 1)}
-              >
-                上一页
-              </Button>
-              <span>
-                第 {resultPage + 1} /{" "}
-                {Math.max(1, Math.ceil(visible.length / pageSize))} 页 ·{" "}
-                {visible.length} 条
-              </span>
-              <Button
-                variant="outline"
-                disabled={(resultPage + 1) * pageSize >= visible.length}
-                onClick={() => setResultPage((p) => p + 1)}
-              >
-                下一页
-              </Button>
-            </div>
-          </section>
+                  </ul>
+                </details>
+                <div className="nifi-grid">
+                  <Choice
+                    label="结果筛选"
+                    value={filter}
+                    onChange={(v) => {
+                      setFilter(v);
+                      setResultPage(0);
+                    }}
+                    options={[
+                      { value: "all", label: "全部结果（含不在包内）" },
+                      { value: "hits", label: "仅显示找到的值" },
+                      { value: "other", label: "仅显示未命中 / 异常" },
+                    ]}
+                  />
+                  <Choice
+                    label="结果帧序列号筛选"
+                    value={serialFilter}
+                    onChange={(v) => {
+                      setSerialFilter(v);
+                      setResultPage(0);
+                    }}
+                    options={[
+                      { value: "all", label: "全部帧序列号" },
+                      ...resultSerialIds.map((id) => ({
+                        value: String(id),
+                        label: `帧序列号 ${id}（包 ID ${id + 1}）`,
+                      })),
+                    ]}
+                  />
+                  <Choice
+                    label="来源文件"
+                    value={fileFilter}
+                    onChange={(v) => {
+                      setFileFilter(v);
+                      setResultPage(0);
+                    }}
+                    options={[
+                      { value: "all", label: "全部文件" },
+                      ...sources.map((s, i) => ({
+                        value: String(i),
+                        label: s.name,
+                      })),
+                    ]}
+                  />
+                </div>
+                <div className="nifi-table-wrap">
+                  <table className="nifi-table nifi-result-table">
+                    <thead>
+                      <tr>
+                        <th>VID / 信号</th>
+                        <th>NiFi 文件 / 包</th>
+                        <th>车号</th>
+                        <th>报文时间</th>
+                        <th>解析值</th>
+                        <th>十六进制位置</th>
+                        <th>状态</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visible
+                        .slice(
+                          resultPage * pageSize,
+                          (resultPage + 1) * pageSize,
+                        )
+                        .map((r) => (
+                          <tr
+                            key={`${r.sourceIndex}/${r.frameIndex}/${r.vid}`}
+                            data-selected={selected === r}
+                          >
+                            <td>
+                              <code>{r.vid}</code>
+                              <small>{r.signal?.name}</small>
+                            </td>
+                            <td className="nifi-file-name">
+                              {r.fileName}
+                              <CaptureDetails
+                                frame={
+                                  sources[r.sourceIndex]?.frames[r.frameIndex]
+                                }
+                              />
+                              <small>
+                                文件内第 {r.frameIndex + 1} 包 · 帧序列号{" "}
+                                {r.frameSerialId}（包 ID {r.packageId}）
+                              </small>
+                            </td>
+                            <td>{r.train}</td>
+                            <td className="nifi-time">{r.timestamp}</td>
+                            <td>
+                              <strong>{r.value ?? "—"}</strong>
+                            </td>
+                            <td>
+                              {r.status === "ok" ? (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => {
+                                    setSelected(r);
+                                    setHexPage(
+                                      Math.floor(r.offset! / hexPageSize),
+                                    );
+                                    setResultsOpen(false);
+                                    setDetailOpen(true);
+                                  }}
+                                  aria-label={`定位 ${r.vid} 在 ${r.fileName} 的十六进制位置`}
+                                >
+                                  0x{r.offset!.toString(16).toUpperCase()} /{" "}
+                                  {r.offset}
+                                  {r.signal?.kind === "BOOLEAN1"
+                                    ? ` · bit ${r.signal.bit}`
+                                    : ""}
+                                </Button>
+                              ) : (
+                                "—"
+                              )}
+                              <small>
+                                <code>{r.hex}</code>
+                              </small>
+                            </td>
+                            <td data-status={r.status}>{r.message}</td>
+                          </tr>
+                        ))}
+                      {!visible.length && (
+                        <tr>
+                          <td colSpan={7}>当前筛选下没有结果。</td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="nifi-toolbar">
+                  <Button
+                    variant="outline"
+                    disabled={resultPage === 0}
+                    onClick={() => setResultPage((p) => p - 1)}
+                  >
+                    上一页
+                  </Button>
+                  <span>
+                    第 {resultPage + 1} /{" "}
+                    {Math.max(1, Math.ceil(visible.length / pageSize))} 页 ·{" "}
+                    {visible.length} 条
+                  </span>
+                  <Button
+                    variant="outline"
+                    disabled={(resultPage + 1) * pageSize >= visible.length}
+                    onClick={() => setResultPage((p) => p + 1)}
+                  >
+                    下一页
+                  </Button>
+                </div>
+              </div>
+            </DialogContent>
+          </Dialog>
           {selected && frame && (
             <Dialog open={detailOpen} onOpenChange={setDetailOpen}>
               <DialogContent className="nifi-detail-dialog">
@@ -1107,6 +1121,17 @@ export default function NifiDecoder({
                     原始十六进制 · {frame.bytes.length} B ·
                     黄色高亮为目标信号位置
                   </DialogDescription>
+                  <Button
+                    className="w-fit"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setDetailOpen(false);
+                      setResultsOpen(true);
+                    }}
+                  >
+                    查看全部 {results.length} 条结果
+                  </Button>
                 </DialogHeader>
                 <div className="nifi-detail-body">
                   {absentCount > 0 && (
@@ -1131,6 +1156,12 @@ export default function NifiDecoder({
                     )}{" "}
                     · {selected.signal?.kind} ·{" "}
                     {selected.signal?.endian === "le" ? "小端 LE" : "大端 BE"}
+                  </p>
+                  <p className="nifi-readout">
+                    <strong>解析依据</strong>{" "}
+                    {selected.signal?.kind === "BOOLEAN1"
+                      ? `偏移 ${selected.offset} 处的原始字节为 0x${selected.hex}，取 bit ${selected.signal.bit} 得到 ${selected.value}。`
+                      : `从偏移 ${selected.offset} 起读取 ${selected.width} 字节（${selected.hex}），按全量表的 ${selected.signal?.kind} 类型和${selected.signal?.endian === "le" ? "小端" : "大端"}字节序解析，得到 ${selected.value}。`}
                   </p>
                   {frame.capture && (
                     <div className="nifi-capture-locations">
@@ -1276,18 +1307,6 @@ export default function NifiDecoder({
           )}
         </>
       )}
-      <Dialog open={missingDialog} onOpenChange={setMissingDialog}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>部分信号不在对应包内</DialogTitle>
-            <DialogDescription>
-              有 {absentCount}{" "}
-              条查询的信号不在对应包里面。已逐项保留文件名、包号、时间和提示；其他命中信号已正常解析。
-            </DialogDescription>
-          </DialogHeader>
-          <Button onClick={() => setMissingDialog(false)}>查看结果</Button>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

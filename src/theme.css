@@ -522,3 +522,30 @@ body {
 .point-bit-warnings td {
   white-space: nowrap;
 }
+
+.app-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+.app-update-control {
+  position: relative;
+  display: flex;
+  color: var(--muted);
+}
+.app-update-status {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 48px));
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.6;
+}

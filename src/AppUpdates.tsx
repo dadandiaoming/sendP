@@ -1,18 +1,30 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Download, LoaderCircle, RefreshCw } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
 import { check } from "@tauri-apps/plugin-updater";
 import type { Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { Button } from "@/components/ui/button";
-export default function AppUpdates({ blocked }: { blocked: boolean }) {
+
+export default function AppUpdates({
+  blocked,
+  target,
+}: {
+  blocked: boolean;
+  target: HTMLElement | null;
+}) {
   const pending = useRef<Update | null>(null);
   const checking = useRef(false);
   const [version, setVersion] = useState("");
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  const [isChecking, setIsChecking] = useState(false);
   async function inspect(manual = false) {
     if (!isTauri() || checking.current || pending.current) return;
     checking.current = true;
+    setIsChecking(true);
+    setStatus("");
     try {
       const next = await check({ timeout: 15000 });
       pending.current = next;
@@ -22,6 +34,7 @@ export default function AppUpdates({ blocked }: { blocked: boolean }) {
       if (manual) setStatus("检查失败，请检查网络或稍后重试");
     } finally {
       checking.current = false;
+      setIsChecking(false);
     }
   }
   useEffect(() => {
@@ -33,41 +46,66 @@ export default function AppUpdates({ blocked }: { blocked: boolean }) {
       clearInterval(interval);
     };
   }, []);
-  if (!isTauri()) return null;
-  return (
-    <aside
-      className="flex flex-wrap items-center gap-3 border-t p-3 text-sm"
-      aria-label="应用更新"
-    >
-      {version ? (
-        <>
-          <span>发现新版本 {version}，请先停止发送任务并保存工作区。</span>
-          <Button
-            size="sm"
-            disabled={busy || blocked}
-            onClick={async () => {
-              if (!pending.current || blocked) return;
-              setBusy(true);
-              try {
-                setStatus("正在下载并校验更新…");
-                await pending.current.downloadAndInstall();
-                setStatus("安装完成，正在重启…");
-                await relaunch();
-              } catch {
-                setStatus("更新失败，当前项目配置保留，请稍后重试");
-                setBusy(false);
-              }
-            }}
-          >
-            {busy ? "更新中…" : "安装更新并重启"}
-          </Button>
-        </>
-      ) : (
-        <Button variant="ghost" size="sm" onClick={() => void inspect(true)}>
-          检查应用更新
-        </Button>
+  useEffect(() => {
+    if (!status || busy) return;
+    const timer = setTimeout(() => setStatus(""), 6000);
+    return () => clearTimeout(timer);
+  }, [status, busy]);
+  if (!isTauri() || !target) return null;
+  const label = busy
+    ? "正在更新应用…"
+    : isChecking
+      ? "正在检查更新…"
+      : version
+        ? blocked
+          ? `发现新版本 ${version}，请先停止发送任务并保存工作区`
+          : `下载更新 ${version} 并重启，请先保存工作区`
+        : "检查应用更新";
+  const Icon =
+    busy || isChecking ? LoaderCircle : version ? Download : RefreshCw;
+  return createPortal(
+    <div className="app-update-control" title={label}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className={`app-update-button h-9 w-9 p-0${version ? " bg-[var(--tx-bg)] text-[color:var(--online)] hover:bg-[var(--tx-bg)] hover:text-[color:var(--online)]" : ""}`}
+        data-update-available={Boolean(version)}
+        disabled={busy || isChecking || (Boolean(version) && blocked)}
+        aria-label={label}
+        aria-busy={busy || isChecking}
+        onClick={async () => {
+          if (!pending.current) {
+            await inspect(true);
+            return;
+          }
+          if (blocked || busy) return;
+          setBusy(true);
+          try {
+            setStatus("正在下载并校验更新…");
+            await pending.current.downloadAndInstall();
+            setStatus("安装完成，正在重启…");
+            await relaunch();
+          } catch {
+            setStatus("更新失败，当前项目配置保留，请稍后重试");
+            setBusy(false);
+          }
+        }}
+      >
+        <Icon
+          className={`size-[18px]${busy || isChecking ? " animate-spin motion-reduce:animate-none" : ""}`}
+          aria-hidden="true"
+        />
+      </Button>
+      <span className="sr-only" role="status">
+        {version && !status ? `发现新版本 ${version}，可下载更新` : ""}
+      </span>
+      {status && (
+        <span className="app-update-status" role="status">
+          {status}
+        </span>
       )}
-      {status && <span role="status">{status}</span>}
-    </aside>
+    </div>,
+    target,
   );
 }

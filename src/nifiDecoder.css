@@ -258,3 +258,35 @@
     padding: 16px;
   }
 }
+
+.nifi-decoder .nifi-section .panel-heading {
+  min-height: 36px;
+  background: transparent;
+  padding: 0 0 10px;
+  border-bottom: 1px solid var(--border);
+}
+.nifi-section .panel-heading h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.nifi-section .panel-heading > div > svg {
+  color: var(--accent);
+}
+.nifi-table thead th {
+  padding: 8px 10px;
+  font-weight: 600;
+  background: var(--panel);
+  color: var(--ink);
+}
+.nifi-readout {
+  padding: 10px 12px;
+  background: var(--accent-soft);
+  color: var(--ink);
+  border-radius: 6px;
+}
+.nifi-readout strong {
+  color: var(--accent);
+  margin-right: 6px;
+}

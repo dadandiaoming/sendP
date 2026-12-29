@@ -16,7 +16,7 @@ import {
   Settings2,
   Zap,
 } from "lucide-react";
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import type { Workspace } from "./types";
 import type { Project } from "./projectModel";
 import { Button } from "@/components/ui/button";
@@ -39,6 +39,7 @@ export default function ProjectPicker({
   isDeleteLocked,
   error,
   status = "",
+  headerActions,
 }: {
   ws: Workspace;
   onSelect: (p: Project) => void;
@@ -52,6 +53,7 @@ export default function ProjectPicker({
   isDeleteLocked: (project: Project) => boolean;
   error: string;
   status?: string;
+  headerActions?: ReactNode;
 }) {
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
@@ -83,7 +85,10 @@ export default function ProjectPicker({
           SendP<small>协议构造与信号联调</small>
         </strong>
         <span>本地工作空间</span>
-        <ThemeControl />
+        <div className="app-header-actions">
+          {headerActions}
+          <ThemeControl />
+        </div>
       </header>
       <section className="picker-intro">
         <div>
