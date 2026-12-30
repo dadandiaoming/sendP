@@ -1,6 +1,6 @@
 [package]
 name = "sendp"
-version = "0.2.13"
+version = "0.2.14"
 description = "Custom packet construction and network debugging workbench"
 authors = ["SendP"]
 edition = "2021"
@@ -36,3 +36,7 @@ tauri-plugin-updater = "2.12.0"
 tauri-plugin-process = "2.3.1"
 kafka = { version = "0.10", default-features = false }
 rskafka = { version = "0.6", default-features = false }
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
+
+chrono = "0.4.45"
+tempfile = "3"

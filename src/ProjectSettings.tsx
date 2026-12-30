@@ -410,7 +410,9 @@ export default function ProjectSettings({
                               connection.kafkaSecurityProtocol ?? "PLAINTEXT"
                             }
                             onValueChange={(v) => {
-                              setKafkaPassword(connection, "");
+                              void setKafkaPassword(connection, "").catch((e) =>
+                                setMessage("系统凭据库：" + String(e)),
+                              );
                               updateConnection({
                                 kafkaSecurityProtocol:
                                   v as Connection["kafkaSecurityProtocol"],
@@ -439,7 +441,10 @@ export default function ProjectSettings({
                                 autoComplete="off"
                                 value={connection.kafkaUsername ?? ""}
                                 onChange={(e) => {
-                                  setKafkaPassword(connection, "");
+                                  void setKafkaPassword(connection, "").catch(
+                                    (e) =>
+                                      setMessage("系统凭据库：" + String(e)),
+                                  );
                                   updateConnection({
                                     kafkaUsername: e.target.value,
                                   });
@@ -453,12 +458,19 @@ export default function ProjectSettings({
                                 autoComplete="new-password"
                                 value={kafkaPassword(connection)}
                                 onChange={(e) => {
-                                  setKafkaPassword(connection, e.target.value);
+                                  void setKafkaPassword(
+                                    connection,
+                                    e.target.value,
+                                  ).catch((e) =>
+                                    setMessage(
+                                      "保存 Kafka 密码失败：" + String(e),
+                                    ),
+                                  );
                                   updateConnection({});
                                 }}
                               />
                               <small>
-                                密码仅在本次打开应用期间有效。此模式通过明文连接认证。
+                                密码保存到本机系统凭据库。此模式通过明文连接认证。
                               </small>
                             </label>
                           </>

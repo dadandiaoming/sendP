@@ -37,7 +37,7 @@ use std::{
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{tcp::OwnedWriteHalf, TcpListener, TcpSocket, TcpStream, UdpSocket},
@@ -140,6 +140,14 @@ impl EventSink {
     fn send(&self, event: Event) {
         match self {
             Self::Native(app) => {
+                if event.kind == "tx" {
+                    app.state::<crate::history_log::Recorder>().record(
+                        event.timestamp,
+                        &event.connection_id,
+                        &event.peer,
+                        &event.bytes,
+                    );
+                }
                 let _ = app.emit("network-event", event);
             }
             #[cfg(test)]

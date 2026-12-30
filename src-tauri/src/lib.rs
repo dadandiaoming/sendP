@@ -1,4 +1,7 @@
+mod credentials;
 mod framing;
+mod history_log;
+use tauri::Manager;
 mod generator;
 mod kafka_sender;
 mod network;
@@ -81,12 +84,22 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .setup(|app| {
+            app.manage(history_log::Recorder::new(
+                app.path().app_config_dir()?.join("history-log.json"),
+            ));
+            Ok(())
+        })
         .manage(Arc::new(network::Network::default()))
         .invoke_handler(tauri::generate_handler![
             point_import::inspect_signal_workbook,
             point_import::import_decode_catalog,
             nifi_import::import_nifi_zip,
             point_import::import_signal_workbook,
+            credentials::read_kafka_credential,
+            credentials::store_kafka_credential,
+            history_log::configure_history_log,
+            history_log::history_log_options,
             export_document,
             export_packet,
             export_xlsx,
@@ -101,6 +114,11 @@ pub fn run() {
             network::start_job,
             network::stop_job
         ])
-        .run(tauri::generate_context!())
-        .expect("SendP failed to start");
+        .build(tauri::generate_context!())
+        .expect("SendP failed to start")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<history_log::Recorder>().flush();
+            }
+        });
 }

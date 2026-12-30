@@ -1,3 +1,4 @@
+import { RecordingControl, type useRecordingOptions } from "./RecordingOptions";
 import { useState } from "react";
 import type { SendHistoryEntry } from "./sendHistory";
 import { base64Bytes, originalHistoryBytes } from "./sendHistory";
@@ -11,12 +12,14 @@ import {
   SelectTrigger,
 } from "@/components/ui/select";
 export default function SendHistoryPanel({
+  recording,
   entries,
   warning,
   clear,
   restore,
   exportEntry,
 }: {
+  recording?: ReturnType<typeof useRecordingOptions>;
   entries: SendHistoryEntry[];
   warning: string;
   clear: () => void;
@@ -41,6 +44,7 @@ export default function SendHistoryPanel({
           清空当前项目历史
         </Button>
       </div>
+      {recording && <RecordingControl recording={recording} />}
       <div className="history-toolbar">
         <Input
           aria-label="搜索发送历史"

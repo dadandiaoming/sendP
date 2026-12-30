@@ -1,3 +1,5 @@
+import { loadKafkaPassword } from "./kafkaCredentials";
+import { useRecordingOptions } from "./RecordingOptions";
 import AppUpdates from "./AppUpdates";
 import FieldValueEditor from "./FieldValueEditor";
 import { fieldValuePatch } from "./fieldVariables";
@@ -278,6 +280,7 @@ export default function App() {
   const workspaceRef = useRef(ws);
   workspaceRef.current = ws;
   const projectEpoch = useRef(0);
+  const recording = useRecordingOptions();
   const sendHistory = useSendHistory();
   const runtime = useCaseRuntime((event, run) => {
     if (
@@ -290,6 +293,7 @@ export default function App() {
       !!event.spans ||
       run.payload?.mode === "json" ||
       run.payload?.mode === "kafka-signals";
+    if (!recording.options.enabled) return;
     sendHistory.record(
       {
         id: structured ? run.id : `${run.id}:reply`,
@@ -387,6 +391,28 @@ export default function App() {
     Record<string, { length?: number; error?: string }>
   >({});
   const [notice, setNotice] = useState(loaded.warning);
+  const [, refreshCredentials] = useState(0);
+  useEffect(() => {
+    let active = true;
+    Promise.all(
+      ws.connections
+        .filter(
+          (c) =>
+            c.protocol === "kafka" &&
+            c.kafkaSecurityProtocol === "SASL_PLAINTEXT",
+        )
+        .map(loadKafkaPassword),
+    )
+      .then(() => {
+        if (active) refreshCredentials((v) => v + 1);
+      })
+      .catch((e) => {
+        if (active) setNotice("读取 Kafka 凭据失败：" + String(e));
+      });
+    return () => {
+      active = false;
+    };
+  }, [ws.connections]);
   const [projectNotice, setProjectNotice] = useState("");
   const [modal, setModal] = useState<"help" | null>(null);
   const [mode, setMode] = useState("builder");
@@ -841,7 +867,7 @@ export default function App() {
   const menuIds = (
     area === "configuration"
       ? ["project", "connections", "workbench", "review", "nifi", "tools"]
-      : ["console", "cases", "values", "events", "history", "nifi", "tools"]
+      : ["console", "cases", "history", "nifi", "tools"]
   ) as (keyof typeof pages)[];
   const readiness = activeProject ? projectReadiness(ws, activeProject) : null;
   const projectActiveRuns = Object.entries(runtime.runs).filter(
@@ -2343,6 +2369,7 @@ export default function App() {
             </div>
             {page === "history" && (
               <SendHistoryPanel
+                recording={recording}
                 entries={sendHistory.entries.filter(
                   (e) => e.projectId === activeProjectId,
                 )}

@@ -303,7 +303,7 @@ export function connectionIssue(c: Connection): string {
     if (brokerCheck.error) return brokerCheck.error;
     if (c.kafkaSecurityProtocol === "SASL_PLAINTEXT") {
       if (!c.kafkaUsername?.trim()) return "请输入 Kafka 用户名";
-      if (!kafkaPassword(c)) return "请输入本次会话的 Kafka 密码";
+      if (!kafkaPassword(c)) return "请输入 Kafka 密码";
     }
     const topicError = kafkaTopicIssue(c.kafkaTopic);
     if (topicError) return topicError;
