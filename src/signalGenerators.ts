@@ -51,10 +51,12 @@ export function numericKind(signal: CaseSignal): string | undefined {
   if (signal.pma)
     return signal.kind === "BOOLEAN1"
       ? "bool"
-      : signal.kind
-          .replace("UNSIGNED", "u")
-          .replace("INTEGER", "i")
-          .replace("REAL", "f");
+      : signal.kind === "STRING"
+        ? undefined
+        : signal.kind
+            .replace("UNSIGNED", "u")
+            .replace("INTEGER", "i")
+            .replace("REAL", "f");
   return /^[ui](8|16|32|64)$|^f(32|64)$/.test(signal.kind)
     ? signal.kind
     : undefined;
@@ -116,7 +118,7 @@ export function generatorTarget(
       : signal.field!.id,
     kind,
     byteOffset: signal.pma
-      ? signal.pma.offset - (signal.pma.baseOffset ?? 35)
+      ? Math.max(0, signal.pma.offset - (signal.pma.baseOffset ?? 35))
       : 0,
     bit: signal.pma?.bit ?? 0,
     endian: signal.pma

@@ -145,23 +145,25 @@ export function applyPointTable(
   if (templateMode(template) !== "excel")
     throw new Error("空模板不支持导入Excel信号表，请创建Excel信号表模板项目。");
   const fields = structuredClone(template.fields);
-  let payload = fields.find((f) => f.id === table.source.fieldId);
-  if (payload && payload.kind !== "hex")
-    throw new Error("请选择顶层 HEX 载荷字段。");
-  if (!payload) {
-    payload = { ...field("全量载荷", "hex"), id: table.source.fieldId };
-    const tail = fields.findIndex(
-      (f) => f.id === "crc" || f.id === "tail" || f.kind.startsWith("crc"),
-    );
-    fields.splice(tail < 0 ? fields.length : tail, 0, payload);
+  if (!table.source.fullTable) {
+    let payload = fields.find((f) => f.id === table.source.fieldId);
+    if (payload && payload.kind !== "hex")
+      throw new Error("请选择顶层 HEX 载荷字段。");
+    if (!payload) {
+      payload = { ...field("全量载荷", "hex"), id: table.source.fieldId };
+      const tail = fields.findIndex(
+        (f) => f.id === "crc" || f.id === "tail" || f.kind.startsWith("crc"),
+      );
+      fields.splice(tail < 0 ? fields.length : tail, 0, payload);
+    }
+    Object.assign(payload, {
+      value: table.defaultPayloadHex,
+      enabled: true,
+      size: null,
+      repeat: "1",
+      condition: null,
+    });
   }
-  Object.assign(payload, {
-    value: table.defaultPayloadHex,
-    enabled: true,
-    size: null,
-    repeat: "1",
-    condition: null,
-  });
   const migration = migratePointCases(project.cases, old, table);
   return {
     ...ws,

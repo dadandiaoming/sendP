@@ -20,6 +20,7 @@ export function usePointCatalog(template: Template | undefined) {
         source.endian,
         source.payloadLength,
         source.signalCount,
+        Boolean(source.fullTable),
       ])
     : template &&
         templateMode(template) === "excel" &&
@@ -51,6 +52,8 @@ export function usePointCatalog(template: Template | undefined) {
             ] as const)
               if (source![name] !== table.source[name])
                 throw new Error("点表引用与保存的数据不一致，请重新导入点表。");
+            if (Boolean(source!.fullTable) !== Boolean(table.source.fullTable))
+              throw new Error("点表引用与保存的数据不一致，请重新导入点表。");
             signals = contextualSignals(table);
           }
         }

@@ -3,6 +3,7 @@ export type Pma8tSignal = {
   id: string;
   packageId?: string;
   projectCode?: string;
+  defaultValue?: string;
   row: number;
   system: string;
   car: string;

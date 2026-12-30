@@ -60,6 +60,10 @@ pub struct ConnectionConfig {
     pub host: String,
     #[serde(default)]
     pub websocket_url: String,
+    #[serde(default)]
+    pub kafka_brokers: String,
+    #[serde(default)]
+    pub kafka_topic: String,
     pub port: u16,
     pub local_host: String,
     pub local_port: u16,
@@ -79,6 +83,7 @@ pub struct Session {
     writers: Writers,
     udp: RwLock<Option<Arc<UdpSocket>>>,
     websocket: Mutex<Option<WsWriter>>,
+    kafka: Arc<std::sync::Mutex<Option<kafka::producer::Producer>>>,
     tx: AtomicU64,
     rx: AtomicU64,
     tx_bytes: AtomicU64,
@@ -280,6 +285,48 @@ async fn write_wire(
     if s.cancel.is_cancelled() || s.expired() {
         return Err("连接已关闭".into());
     }
+    if s.config.protocol == "kafka" {
+        if bytes.len() > MAX_PACKET {
+            return Err("Kafka JSON 消息超过 1 MiB".into());
+        }
+        serde_json::from_slice::<serde_json::Value>(bytes)
+            .map_err(|e| format!("Kafka JSON 无效：{e}"))?;
+        let producer = s.kafka.clone();
+        let topic = s.config.kafka_topic.clone();
+        let content = bytes.to_vec();
+        let sending = tokio::time::timeout(
+            Duration::from_millis(s.config.timeout_ms),
+            tokio::task::spawn_blocking(move || {
+                producer
+                    .lock()
+                    .map_err(|_| "Kafka 连接无效".to_string())?
+                    .as_mut()
+                    .ok_or_else(|| "Kafka 连接未就绪".to_string())?
+                    .send(&kafka::producer::Record::from_value(
+                        &topic,
+                        content.as_slice(),
+                    ))
+                    .map_err(|e| format!("Kafka 发送失败：{e}"))
+            }),
+        );
+        tokio::select! {
+            _ = s.cancel.cancelled() => return Err("连接已关闭".into()),
+            r = sending => {
+                r.map_err(|_| "Kafka 确认超时，投递结果未知".to_string())?
+                    .map_err(|e| e.to_string())??;
+            }
+        }
+        emit_with_spans(
+            app,
+            s,
+            "tx",
+            &s.config.kafka_topic,
+            "Kafka JSON 已确认",
+            bytes.to_vec(),
+            packet,
+        );
+        return Ok(());
+    }
     if s.config.protocol == "websocket" {
         if bytes.len() > MAX_PACKET {
             return Err("WebSocket 消息超过 1 MiB".into());
@@ -441,6 +488,74 @@ async fn tcp_peer(app: EventSink, s: Arc<Session>, stream: TcpStream) -> Result<
     result
 }
 
+fn validate_kafka_topic(topic: &str) -> Result<(), String> {
+    if topic.is_empty()
+        || topic.len() > 249
+        || matches!(topic, "." | "..")
+        || !topic
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    {
+        return Err("Kafka Topic 须为 1–249 位字母、数字、.、_ 或 -，且不能为 . 或 ..".into());
+    }
+    Ok(())
+}
+
+fn parse_kafka_broker_token(token: &str) -> Result<String, String> {
+    if token.contains("://") || token.contains('/') || token.chars().any(char::is_whitespace) {
+        return Err(format!("Kafka 地址须为 host:port 格式：{token}"));
+    }
+    let (host, port_str) = if let Some(rest) = token.strip_prefix('[') {
+        let (ipv6, tail) = rest
+            .split_once("]:")
+            .ok_or_else(|| format!("IPv6 Kafka 地址须为 [host]:port 格式：{token}"))?;
+        if ipv6.is_empty() {
+            return Err(format!("Kafka 主机不能为空：{token}"));
+        }
+        (format!("[{ipv6}]"), tail)
+    } else {
+        let (h, p) = token
+            .rsplit_once(':')
+            .ok_or_else(|| format!("Kafka 地址须包含端口（如 127.0.0.1:9092）：{token}"))?;
+        if h.is_empty() || h.contains(':') {
+            return Err(format!("Kafka 地址格式无效：{token}"));
+        }
+        (h.to_string(), p)
+    };
+    let port: u16 = port_str
+        .parse()
+        .map_err(|_| format!("Kafka 端口无效：{token}"))?;
+    if port == 0 {
+        return Err(format!("Kafka 端口须为 1–65535：{token}"));
+    }
+    Ok(format!("{host}:{port}"))
+}
+
+pub(crate) fn parse_kafka_brokers(config: &ConnectionConfig) -> Result<Vec<String>, String> {
+    let raw = config.kafka_brokers.trim();
+    let tokens: Vec<String> = if !raw.is_empty() {
+        raw.split([',', '，', ';', '；', ' ', '\t', '\r', '\n'])
+            .filter(|s| !s.is_empty())
+            .map(parse_kafka_broker_token)
+            .collect::<Result<Vec<_>, _>>()?
+    } else if !config.host.trim().is_empty() && config.port > 0 {
+        vec![parse_kafka_broker_token(&format!(
+            "{}:{}",
+            bracket(config.host.trim()),
+            config.port
+        ))?]
+    } else {
+        vec![]
+    };
+    if tokens.is_empty() {
+        return Err("请填写至少一个 Kafka 地址（如 127.0.0.1:9092）".into());
+    }
+    if tokens.len() > 64 {
+        return Err("Kafka 集群地址最多填写 64 个节点".into());
+    }
+    Ok(tokens)
+}
+
 fn websocket_url(value: &str) -> Result<(), String> {
     let url = url::Url::parse(value).map_err(|_| "请填写完整的 ws:// 或 wss:// 地址")?;
     if !["ws", "wss"].contains(&url.scheme())
@@ -551,16 +666,24 @@ async fn open_session(
     not_before: Option<u64>,
     stop_at: Option<u64>,
 ) -> Result<(), String> {
-    if config.protocol != "websocket" {
+    if config.protocol != "websocket" && config.protocol != "kafka" {
         config.framing.validate()?;
     }
     if config.id.is_empty()
-        || !["tcp-client", "tcp-server", "udp", "websocket"].contains(&config.protocol.as_str())
+        || !["tcp-client", "tcp-server", "udp", "websocket", "kafka"]
+            .contains(&config.protocol.as_str())
     {
         return Err("非法连接 ID 或协议".into());
     }
     if config.timeout_ms < 100 || config.timeout_ms > 120000 {
         return Err("超时须在 100..120000 ms".into());
+    }
+    if config.protocol == "kafka" {
+        parse_kafka_brokers(&config)?;
+        validate_kafka_topic(&config.kafka_topic)?;
+        if config.transmit_format != TransmitFormat::Raw {
+            return Err("Kafka 不使用 Base64 单行封装".into());
+        }
     }
     if config.protocol == "websocket" {
         websocket_url(&config.websocket_url)?;
@@ -568,8 +691,7 @@ async fn open_session(
             return Err("WebSocket 不使用 Base64 单行封装".into());
         }
     }
-    if config.protocol != "tcp-server"
-        && config.protocol != "websocket"
+    if !["tcp-server", "websocket", "kafka"].contains(&config.protocol.as_str())
         && (config.host.is_empty() || config.port == 0)
     {
         return Err("目标地址和端口不能为空".into());
@@ -586,6 +708,7 @@ async fn open_session(
         writers: RwLock::default(),
         udp: RwLock::default(),
         websocket: Mutex::new(None),
+        kafka: Default::default(),
         tx: AtomicU64::new(0),
         rx: AtomicU64::new(0),
         tx_bytes: AtomicU64::new(0),
@@ -605,6 +728,72 @@ async fn open_session(
         let s = task_s;
         let connection = async {
             match config.protocol.as_str() {
+                "kafka" => {
+                    let brokers = parse_kafka_brokers(&config)?;
+                    let timeout = Duration::from_millis(config.timeout_ms);
+                    loop {
+                        emit(
+                            &app,
+                            &s,
+                            "connecting",
+                            &config.kafka_topic,
+                            "正在连接 Kafka",
+                            vec![],
+                        );
+                        let hosts = brokers.clone();
+                        let connecting = tokio::time::timeout(
+                            timeout,
+                            tokio::task::spawn_blocking(move || {
+                                kafka::producer::Producer::from_hosts(hosts)
+                                    .with_required_acks(kafka::producer::RequiredAcks::One)
+                                    .with_ack_timeout(timeout)
+                                    .create()
+                                    .map_err(|e| format!("Kafka 连接失败：{e}"))
+                            }),
+                        );
+                        let result = tokio::select! {
+                            _ = s.cancel.cancelled() => break,
+                            r = connecting => r
+                                .map_err(|_| "Kafka 连接超时".to_string())
+                                .and_then(|inner| inner.map_err(|e| e.to_string()))
+                                .and_then(|inner| inner),
+                        };
+                        match result {
+                            Ok(producer) => {
+                                *s.kafka.lock().map_err(|_| "Kafka 连接无效".to_string())? =
+                                    Some(producer);
+                                emit(
+                                    &app,
+                                    &s,
+                                    "connected",
+                                    &config.kafka_topic,
+                                    "Kafka 已连接",
+                                    vec![],
+                                );
+                                s.cancel.cancelled().await;
+                                break;
+                            }
+                            Err(error) => {
+                                emit(&app, &s, "error", &config.kafka_topic, &error, vec![])
+                            }
+                        }
+                        if !config.reconnect || s.cancel.is_cancelled() {
+                            break;
+                        }
+                        emit(
+                            &app,
+                            &s,
+                            "reconnecting",
+                            &config.kafka_topic,
+                            "1 秒后重连 Kafka",
+                            vec![],
+                        );
+                        tokio::select! {
+                            _ = s.cancel.cancelled() => break,
+                            _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                        }
+                    }
+                }
                 "websocket" => {
                     websocket_client(app.clone(), s.clone()).await?;
                 }
@@ -712,6 +901,7 @@ async fn open_session(
         s.writers.write().await.clear();
         *s.udp.write().await = None;
         *s.websocket.lock().await = None;
+        *s.kafka.lock().unwrap_or_else(|e| e.into_inner()) = None;
         emit(&app, &s, "closed", "", "连接已关闭", vec![]);
         s.done.cancel();
     });
@@ -747,12 +937,92 @@ pub struct Payload {
     pub suffix: String,
     pub packet: BuildRequest,
 }
+fn format_kafka_train_id(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if !trimmed.is_empty() && trimmed.len() <= 5 && trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        format!("{trimmed:0>5}")
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn build_kafka_signals_bytes(
+    message: &mut serde_json::Value,
+    packet: &BuildRequest,
+    sequence: u64,
+    suffix: &str,
+) -> Result<Vec<u8>, String> {
+    if !suffix.trim().is_empty() {
+        return Err("Kafka JSON 消息不能追加 HEX 结尾".into());
+    }
+    let now = time::OffsetDateTime::now_utc();
+    let timestamp = (now.unix_timestamp_nanos() / 1_000_000) as i64;
+    let obj = message
+        .as_object_mut()
+        .ok_or_else(|| "Kafka 消息须为 JSON 对象".to_string())?;
+    let signals = obj
+        .get_mut("signals")
+        .and_then(serde_json::Value::as_object_mut)
+        .ok_or_else(|| "缺少 Kafka signals 对象".to_string())?;
+    crate::generator::apply_json(
+        signals,
+        &packet.generators,
+        crate::generator::Context {
+            now,
+            index: packet.iteration,
+            sequence,
+            elapsed_ms: packet.elapsed_ms,
+            offset_minutes: packet.generator_offset_minutes,
+        },
+    )?;
+    if let Some(train_id) = packet
+        .variables
+        .get("train_id")
+        .filter(|v| !v.trim().is_empty())
+    {
+        obj.insert("train_id".into(), train_id.trim().into());
+    } else if let Some(train) = packet
+        .variables
+        .get("trainNumber")
+        .filter(|v| !v.trim().is_empty())
+    {
+        obj.insert("train_id".into(), format_kafka_train_id(train).into());
+    }
+    if let Some(p_id) = packet
+        .variables
+        .get("p_id")
+        .filter(|v| !v.trim().is_empty())
+    {
+        obj.insert("p_id".into(), p_id.trim().into());
+    }
+    obj.insert("time".into(), timestamp.into());
+    obj.insert("packKey".into(), timestamp.to_string().into());
+    let bytes = serde_json::to_vec(message).map_err(|e| e.to_string())?;
+    if bytes.is_empty() || bytes.len() > MAX_PACKET {
+        return Err("Kafka JSON 消息须为 1 字节至 1 MiB".into());
+    }
+    Ok(bytes)
+}
+
 fn payload_bytes(payload: &Payload, sequence: u64) -> Result<Vec<u8>, String> {
     let mut bytes = match payload.mode.as_str() {
         "builder" => {
             let mut req = payload.packet.clone();
             req.sequence = sequence;
             packet::build(&req)?.bytes
+        }
+        "kafka-signals" => {
+            if payload.value.len() > MAX_PACKET {
+                return Err("Kafka JSON 消息超过 1 MiB".into());
+            }
+            let mut message: serde_json::Value = serde_json::from_str(&payload.value)
+                .map_err(|e| format!("Kafka JSON 无效：{e}"))?;
+            return build_kafka_signals_bytes(
+                &mut message,
+                &payload.packet,
+                sequence,
+                &payload.suffix,
+            );
         }
         "json" => {
             if payload.value.len() > MAX_PACKET {
@@ -791,6 +1061,8 @@ fn prepared_payload(
         req.sequence = sequence;
         let packet = packet::build_with_suffix(&req, &payload.suffix)?;
         Ok((packet.bytes, Some(packet.spans)))
+    } else if payload.mode == "kafka-signals" {
+        Ok((payload_bytes(payload, sequence)?, Some(vec![])))
     } else {
         Ok((payload_bytes(payload, sequence)?, None))
     }
@@ -891,6 +1163,15 @@ async fn launch_job(
     if request.frames.is_empty() {
         payload_bytes(&request.payload, network.sequence.load(Ordering::Relaxed))?;
     }
+    let mut kafka_message = if request.frames.is_empty() && request.payload.mode == "kafka-signals"
+    {
+        Some(
+            serde_json::from_str::<serde_json::Value>(&request.payload.value)
+                .map_err(|e| format!("Kafka JSON 无效：{e}"))?,
+        )
+    } else {
+        None
+    };
     let s = session(&network, &request.id).await?;
     let cancel = s.cancel.child_token();
     {
@@ -930,12 +1211,16 @@ async fn launch_job(
                 }
                 let elapsed_ms = elapsed.as_millis().min(u128::from(u64::MAX)) as u64;
                 let data = if request.frames.is_empty() {
-                    prepared_iteration(
-                        &request.payload,
-                        net.sequence.fetch_add(1, Ordering::Relaxed),
-                        sent,
-                        elapsed_ms,
-                    )
+                    let seq = net.sequence.fetch_add(1, Ordering::Relaxed);
+                    if let Some(message) = kafka_message.as_mut() {
+                        let mut packet = request.payload.packet.clone();
+                        packet.iteration = sent;
+                        packet.elapsed_ms = elapsed_ms;
+                        build_kafka_signals_bytes(message, &packet, seq, &request.payload.suffix)
+                            .map(|bytes| (bytes, Some(vec![])))
+                    } else {
+                        prepared_iteration(&request.payload, seq, sent, elapsed_ms)
+                    }
                 } else {
                     Ok((request.frames[sent as usize].bytes.clone(), None))
                 };
@@ -1228,6 +1513,8 @@ mod tests {
                 protocol: protocol.into(),
                 host,
                 websocket_url: String::new(),
+                kafka_brokers: String::new(),
+                kafka_topic: String::new(),
                 port,
                 local_host: "127.0.0.1".into(),
                 local_port: 0,
@@ -1249,6 +1536,7 @@ mod tests {
             writers: RwLock::default(),
             udp: RwLock::default(),
             websocket: Mutex::new(None),
+            kafka: Default::default(),
             tx: AtomicU64::new(0),
             rx: AtomicU64::new(0),
             tx_bytes: AtomicU64::new(0),
@@ -1700,5 +1988,90 @@ mod tests {
         p.mode = "hex".into();
         p.value = "AA 55".into();
         assert_eq!(payload_bytes(&p, 0).unwrap(), vec![0xaa, 0x55, 0]);
+    }
+    #[test]
+    fn kafka_brokers_and_topic_validation_covers_cluster_ipv6_and_invalid_inputs() {
+        let mut cfg = make_session("kafka", String::new(), 0).config.clone();
+        cfg.kafka_brokers = "10.0.0.1:9092, 10.0.0.2:9092，[::1]:9093".into();
+        cfg.kafka_topic = "train.signals_v1-a8s".into();
+        assert_eq!(
+            parse_kafka_brokers(&cfg).unwrap(),
+            vec!["10.0.0.1:9092", "10.0.0.2:9092", "[::1]:9093"]
+        );
+        assert!(validate_kafka_topic(&cfg.kafka_topic).is_ok());
+
+        cfg.kafka_brokers.clear();
+        cfg.host = "127.0.0.1".into();
+        cfg.port = 9092;
+        assert_eq!(parse_kafka_brokers(&cfg).unwrap(), vec!["127.0.0.1:9092"]);
+
+        for bad_broker in [
+            "",
+            "127.0.0.1",
+            "http://127.0.0.1:9092",
+            "127.0.0.1:0",
+            "::1:9092",
+        ] {
+            cfg.kafka_brokers = bad_broker.into();
+            cfg.host.clear();
+            cfg.port = 0;
+            assert!(parse_kafka_brokers(&cfg).is_err(), "{bad_broker}");
+        }
+        for bad_topic in ["", ".", "..", "topic/name", "topic space"] {
+            assert!(validate_kafka_topic(bad_topic).is_err(), "{bad_topic}");
+        }
+    }
+    #[test]
+    fn kafka_signals_payload_preserves_defaults_applies_dynamic_rules_and_formats_train_and_project(
+    ) {
+        let initial = serde_json::json!({
+            "packKey": "0",
+            "signals": {
+                "30000811050": "0",
+                "30000404610": "0.00",
+                "30001201760": "3.0.1.10",
+                "33330413850": "3016"
+            },
+            "time": 0,
+            "train_id": "00001",
+            "p_id": "A8S"
+        });
+        let payload: Payload = serde_json::from_value(serde_json::json!({
+            "mode": "kafka-signals",
+            "value": initial.to_string(),
+            "encoding": "utf-8",
+            "escape": false,
+            "suffix": "",
+            "packet": {
+                "fields": [],
+                "variables": { "trainNumber": "39", "p_id": "A8S" },
+                "generators": [{
+                    "id": "33330413850",
+                    "name": "动态转速",
+                    "fieldId": "payload",
+                    "kind": "u16",
+                    "defaultValue": "3016",
+                    "rule": { "mode": "function", "code": "return 3000 + index * 10;" }
+                }]
+            }
+        }))
+        .unwrap();
+        let (first_bytes, first_spans) = prepared_iteration(&payload, 1, 0, 0).unwrap();
+        assert!(first_spans.is_some_and(|s| s.is_empty()));
+        let first: serde_json::Value = serde_json::from_slice(&first_bytes).unwrap();
+        let ts = first["time"].as_i64().unwrap();
+        assert!(ts > 1_700_000_000_000);
+        assert_eq!(first["packKey"].as_str().unwrap(), ts.to_string());
+        assert_eq!(first["train_id"], "00039");
+        assert_eq!(first["p_id"], "A8S");
+        assert_eq!(first["signals"]["30000811050"], "0");
+        assert_eq!(first["signals"]["30000404610"], "0.00");
+        assert_eq!(first["signals"]["30001201760"], "3.0.1.10");
+        assert_eq!(first["signals"]["33330413850"], "3000");
+
+        let (second_bytes, _) = prepared_iteration(&payload, 2, 3, 1500).unwrap();
+        let second: serde_json::Value = serde_json::from_slice(&second_bytes).unwrap();
+        assert_eq!(second["signals"]["33330413850"], "3030");
+        assert_eq!(second["signals"]["30001201760"], "3.0.1.10");
     }
 }

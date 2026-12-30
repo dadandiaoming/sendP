@@ -286,7 +286,10 @@ export default function App() {
       )
     )
       return;
-    const structured = !!event.spans || run.payload?.mode === "json";
+    const structured =
+      !!event.spans ||
+      run.payload?.mode === "json" ||
+      run.payload?.mode === "kafka-signals";
     sendHistory.record(
       {
         id: structured ? run.id : `${run.id}:reply`,
@@ -777,7 +780,16 @@ export default function App() {
       const template = ws.templates.find(
         (t) => t.id === activeProject.templateId,
       )!;
-      if (native) {
+      const projectConnections = ws.connections.filter((c) =>
+        activeProject.connectionIds.includes(c.id),
+      );
+      const skipPacketBuild =
+        projectConnections.length > 0 &&
+        projectConnections.every(
+          (c) => c.protocol === "websocket" || c.protocol === "kafka",
+        ) &&
+        !template.fields.some((f) => f.enabled);
+      if (native && !skipPacketBuild) {
         await invoke<Packet>("build_packet", {
           request: {
             fields: template.fields,
@@ -1155,6 +1167,14 @@ export default function App() {
                     template={t}
                     project={activeProject}
                     definitions={caseSignals(t, catalog.signals, catalog.table)}
+                    defaultFullTable={
+                      activeProject.connectionIds.length > 0 &&
+                      activeProject.connectionIds.every(
+                        (id) =>
+                          ws.connections.find((c) => c.id === id)?.protocol ===
+                          "kafka",
+                      )
+                    }
                     locked={
                       catalog.loading ||
                       projectActiveRuns.length > 0 ||
@@ -1181,17 +1201,21 @@ export default function App() {
                       setSelected(table.source.fieldId);
                       setFieldScope({ template: t.id, path: [] });
                       setNotice(
-                        `已应用项目点表：${table.source.signalCount} 个信号。请检查报文头、分包序号和校验配置后完成检查。`,
+                        table.source.fullTable
+                          ? `已应用全量信号表：${table.source.signalCount} 个唯一 VID 信号。可直接完成检查并创建发送到 Kafka 的用例。`
+                          : `已应用项目点表：${table.source.signalCount} 个信号。请检查报文头、分包序号和校验配置后完成检查。`,
                       );
                     }}
                   />
                 )}
-                {templateMode(t) === "excel" && catalog.table && (
-                  <SignalByteMap
-                    key={catalog.table.source.id}
-                    table={catalog.table}
-                  />
-                )}
+                {templateMode(t) === "excel" &&
+                  catalog.table &&
+                  !catalog.table.source.fullTable && (
+                    <SignalByteMap
+                      key={catalog.table.source.id}
+                      table={catalog.table}
+                    />
+                  )}
                 <div className="workbench-grid">
                   <section className="builder panel">
                     <div className="panel-heading">

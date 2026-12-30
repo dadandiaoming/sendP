@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
-import type { Packet, Template } from "./types";
+import type { Connection, Packet, Template } from "./types";
 import type { CaseSignal, SendCase } from "./projectModel";
-import { actualSignalValue, buildCasePayload } from "./projectModel";
+import {
+  actualSignalValue,
+  buildCasePayload,
+  buildKafkaCasePayload,
+} from "./projectModel";
 import { previewFrames } from "./simulation";
 
 type Result = {
@@ -17,11 +21,15 @@ export default function GenerationPreview({
   item,
   signals,
   ready,
+  kafkaMode = false,
+  connection,
 }: {
   template?: Template;
   item: SendCase;
   signals: CaseSignal[];
   ready: boolean;
+  kafkaMode?: boolean;
+  connection?: Pick<Connection, "kafkaProjectId">;
 }) {
   const [result, setResult] = useState<Result>();
   const [busy, setBusy] = useState(false);
@@ -34,7 +42,7 @@ export default function GenerationPreview({
     return () => {
       epoch.current++;
     };
-  }, [item, template, signals]);
+  }, [item, template, signals, kafkaMode]);
   async function generate() {
     if (!template || busy) return;
     const job = ++epoch.current;
@@ -43,7 +51,10 @@ export default function GenerationPreview({
     setResult(undefined);
     try {
       if (!isTauri()) throw new Error("生成预览需要桌面端。");
-      const payload = buildCasePayload(template, item, signals);
+      const useKafka = kafkaMode || !!template.signalTable?.fullTable;
+      const payload = useKafka
+        ? buildKafkaCasePayload(template, item, signals, connection)
+        : buildCasePayload(template, item, signals);
       const observed = signals.filter(
         (s) => item.generators?.[s.key] || item.scenario?.tracks[s.key],
       );
@@ -53,14 +64,28 @@ export default function GenerationPreview({
       }));
       const frames = previewFrames(item);
       for (const { iteration, elapsedMs } of frames) {
-        const packet = await invoke<Packet>("build_packet", {
-          request: { ...payload.packet, iteration, elapsedMs },
-          suffix: "",
-        });
-        if (job !== epoch.current) return;
-        observed.forEach((s, i) =>
-          rows[i].values.push(actualSignalValue(packet.bytes, packet, s)),
-        );
+        if (useKafka) {
+          const bytes = await invoke<number[]>("preview_payload", {
+            payload: {
+              ...payload,
+              packet: { ...payload.packet, iteration, elapsedMs },
+            },
+            sequence: iteration,
+          });
+          if (job !== epoch.current) return;
+          observed.forEach((s, i) =>
+            rows[i].values.push(actualSignalValue(bytes, { spans: [] }, s)),
+          );
+        } else {
+          const packet = await invoke<Packet>("build_packet", {
+            request: { ...payload.packet, iteration, elapsedMs },
+            suffix: "",
+          });
+          if (job !== epoch.current) return;
+          observed.forEach((s, i) =>
+            rows[i].values.push(actualSignalValue(packet.bytes, packet, s)),
+          );
+        }
       }
       setResult({
         frames,

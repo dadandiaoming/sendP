@@ -202,10 +202,118 @@ export function deleteProjectWorkspace(
       : connections[0].id,
   };
 }
+export function parseKafkaBrokerList(
+  c: Pick<Connection, "kafkaBrokers" | "host" | "port">,
+): {
+  brokers: string[];
+  error: string;
+} {
+  const raw = (c.kafkaBrokers ?? "").trim();
+  const tokens = raw
+    ? raw.split(/[,，;；\s]+/).filter(Boolean)
+    : c.host.trim() && Number.isInteger(c.port) && c.port > 0
+      ? [
+          `${c.host.trim().includes(":") && !c.host.trim().startsWith("[") ? `[${c.host.trim()}]` : c.host.trim()}:${c.port}`,
+        ]
+      : [];
+  if (!tokens.length)
+    return {
+      brokers: [],
+      error: "请填写 Kafka 地址（如 127.0.0.1:9092，多个节点用逗号分隔）",
+    };
+  if (tokens.length > 64)
+    return { brokers: [], error: "Kafka 集群地址最多填写 64 个节点" };
+  const normalized: string[] = [];
+  for (const token of tokens) {
+    if (token.includes("://") || token.includes("/") || /\s/.test(token))
+      return { brokers: [], error: `Kafka 地址须为 host:port 格式：${token}` };
+    let host = "";
+    let portText = "";
+    if (token.startsWith("[")) {
+      const idx = token.indexOf("]:");
+      if (idx <= 1)
+        return {
+          brokers: [],
+          error: `IPv6 Kafka 地址须为 [host]:port 格式：${token}`,
+        };
+      host = token.slice(0, idx + 1);
+      portText = token.slice(idx + 2);
+    } else {
+      const idx = token.lastIndexOf(":");
+      if (idx <= 0)
+        return {
+          brokers: [],
+          error: `Kafka 地址须包含端口（如 127.0.0.1:9092）：${token}`,
+        };
+      host = token.slice(0, idx);
+      portText = token.slice(idx + 1);
+      if (host.includes(":"))
+        return {
+          brokers: [],
+          error: `IPv6 Kafka 地址请加方括号，如 [${host}]:${portText}`,
+        };
+    }
+    const port = Number(portText);
+    if (
+      !/^\d+$/.test(portText) ||
+      !Number.isInteger(port) ||
+      port < 1 ||
+      port > 65535
+    )
+      return { brokers: [], error: `Kafka 端口须为 1–65535：${token}` };
+    normalized.push(`${host}:${port}`);
+  }
+  return { brokers: normalized, error: "" };
+}
+
+export function kafkaTopicIssue(topic?: string): string {
+  const value = (topic ?? "").trim();
+  if (!value) return "请填写 Kafka Topic";
+  if (
+    value.length > 249 ||
+    value === "." ||
+    value === ".." ||
+    !/^[A-Za-z0-9._-]+$/.test(value)
+  )
+    return "Kafka Topic 须为 1–249 位字母、数字、.、_ 或 -，且不能为 . 或 ..";
+  return "";
+}
+
+export function connectionaddressSummary(c: Connection): string {
+  if (c.protocol === "websocket") return c.websocketUrl || "未填写 URL";
+  if (c.protocol === "kafka") {
+    const brokers = (c.kafkaBrokers ?? "").trim() || `${c.host}:${c.port}`;
+    return c.kafkaTopic ? `${brokers} · ${c.kafkaTopic}` : brokers;
+  }
+  if (c.protocol === "tcp-server") return `${c.localHost}:${c.localPort}`;
+  return `${c.host}:${c.port}`;
+}
+
 export function connectionIssue(c: Connection): string {
   if (!c.name.trim()) return "地址名称不能为空";
-  if (!["tcp-client", "tcp-server", "udp", "websocket"].includes(c.protocol))
+  if (
+    !["tcp-client", "tcp-server", "udp", "websocket", "kafka"].includes(
+      c.protocol,
+    )
+  )
     return "请选择有效协议";
+  if (c.protocol === "kafka") {
+    const brokerCheck = parseKafkaBrokerList(c);
+    if (brokerCheck.error) return brokerCheck.error;
+    const topicError = kafkaTopicIssue(c.kafkaTopic);
+    if (topicError) return topicError;
+    if (c.kafkaProjectId && c.kafkaProjectId.length > 64)
+      return "项目标识 p_id 不能超过 64 个字符";
+    if (c.transmitFormat && c.transmitFormat !== "raw")
+      return "Kafka 不使用 Base64 单行封装";
+    if (
+      !Number.isInteger(c.timeoutMs) ||
+      c.timeoutMs < 100 ||
+      c.timeoutMs > 120000
+    )
+      return "超时须为 100–120000 ms";
+    return "";
+  }
   if (c.protocol === "websocket") {
     try {
       const url = new URL(c.websocketUrl ?? "");
@@ -284,9 +392,17 @@ export function projectReadiness(ws: Workspace, project: Project) {
   const template = ws.templates.find((t) => t.id === project.templateId);
   const jsonOnly =
     connections.length > 0 &&
-    connections.every((c) => c?.protocol === "websocket");
+    connections.every(
+      (c) => c?.protocol === "websocket" || c?.protocol === "kafka",
+    );
+  const hasBinaryConnection = connections.some(
+    (c) => c && c.protocol !== "websocket" && c.protocol !== "kafka",
+  );
   if (template?.mode === "excel" && !template.signalTable)
     packetIssue = "请先上传Excel信号表";
+  else if (template?.signalTable?.fullTable && hasBinaryConnection)
+    packetIssue =
+      "当前点表按多包全量表（Kafka JSON）导入；若包含 TCP/UDP 地址，请按单包导入点表";
   else if (!template || (!jsonOnly && !template.fields.some((f) => f.enabled)))
     packetIssue = "请配置至少一个启用的报文字段";
   else {

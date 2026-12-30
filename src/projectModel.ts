@@ -8,7 +8,14 @@ import {
   validateGenerator,
 } from "./signalGenerators";
 import type { SignalGenerator, GeneratorTarget } from "./signalGenerators";
-import type { Field, Packet, Payload, Template, Workspace } from "./types";
+import type {
+  Connection,
+  Field,
+  Packet,
+  Payload,
+  Template,
+  Workspace,
+} from "./types";
 import {
   defaultPayload,
   defaultSignalValue,
@@ -102,10 +109,14 @@ export function caseSignals(
     return metadata.map((pma) => ({
       key: template.signalTable ? `point:${pma.id}` : `pma:${pma.row}`,
       name: pma.name || pma.id,
-      description: `${pma.id} · ${pma.description} · 字节 ${pma.offset}${pma.kind === "BOOLEAN1" ? ` / bit ${pma.bit}` : ""}`,
+      description: table?.source.fullTable
+        ? `${pma.id}${pma.packageId ? ` · 包 ${pma.packageId}` : ""}${pma.description ? ` · ${pma.description}` : ""}`
+        : `${pma.id} · ${pma.description} · 字节 ${pma.offset}${pma.kind === "BOOLEAN1" ? ` / bit ${pma.bit}` : ""}`,
       system: pma.system,
       kind: pma.kind,
-      defaultValue: String(defaultSignalValue(pma, table?.defaultPayloadHex)),
+      defaultValue: table?.source.fullTable
+        ? (pma.defaultValue ?? "0")
+        : String(defaultSignalValue(pma, table?.defaultPayloadHex)),
       table,
       pma,
     }));
@@ -277,6 +288,10 @@ export function buildCasePayload(
     const table = definitions[0]?.table;
     if (template.signalTable && table?.source.id !== template.signalTable.id)
       throw new Error("项目点表尚未加载，请等待或重新导入Excel点表。");
+    if (table?.source.fullTable)
+      throw new Error(
+        "当前点表按多包全量表（Kafka JSON）导入；若需发送到 TCP/UDP 二进制地址，请按单包导入点表或切换为 JSON 消息模式。",
+      );
     const payloadId = template.signalTable?.fieldId ?? "payload";
     const payload = fields.find((f) => f.id === payloadId);
     if (
@@ -358,12 +373,276 @@ export function buildCasePayload(
   };
 }
 
+export function normalizeProtocolProjectId(raw?: string): string {
+  if (!raw) return "";
+  let s = raw.replace(/\0/g, "").trim().replace(/^0+/, "");
+  if (/^pm[a-z0-9]/i.test(s)) s = s.slice(2).replace(/^0+/, "");
+  return s.trim();
+}
+
+export function formatKafkaTrainId(raw?: string): string {
+  const s = (raw ?? "").trim();
+  if (!s) return "00001";
+  return /^\d{1,5}$/.test(s) ? s.padStart(5, "0") : s;
+}
+
+export function detectTemplateProjectId(
+  template: Template,
+  definitions: CaseSignal[],
+): string {
+  const tableCode =
+    definitions[0]?.table?.source.projectCode ||
+    definitions.find((d) => d.pma?.projectCode?.trim())?.pma?.projectCode;
+  if (tableCode) {
+    const normalized = normalizeProtocolProjectId(tableCode);
+    if (normalized) return normalized;
+  }
+  const projectField = template.fields.find(
+    (f) => f.id === "project" && f.kind === "string" && f.value.trim(),
+  );
+  if (projectField && !projectField.value.includes("${")) {
+    const normalized = normalizeProtocolProjectId(projectField.value);
+    if (normalized) return normalized;
+  }
+  if (template.profile === "pma8t-v08") return "A8T";
+  return "";
+}
+
+export function resolveKafkaProjectId(
+  template: Template,
+  item: SendCase,
+  definitions: CaseSignal[],
+  connection?: Pick<Connection, "kafkaProjectId">,
+): string {
+  const caseOverride = item.variables?.p_id?.trim();
+  if (caseOverride) return caseOverride;
+  const connOverride = connection?.kafkaProjectId?.trim();
+  if (connOverride) return connOverride;
+  return detectTemplateProjectId(template, definitions);
+}
+
+export function resolveKafkaTrainId(
+  template: Template,
+  item: SendCase,
+): string {
+  if (Object.hasOwn(item.variables ?? {}, "train_id")) {
+    const explicit = item.variables!.train_id.trim();
+    if (explicit)
+      return /^\d{1,5}$/.test(explicit) ? explicit.padStart(5, "0") : explicit;
+  }
+  const raw =
+    item.variables?.trainNumber?.trim() ||
+    item.trainNumber?.trim() ||
+    template.variables.trainNumber?.trim() ||
+    "1";
+  return formatKafkaTrainId(raw);
+}
+
+export function buildKafkaCasePayload(
+  template: Template,
+  item: SendCase,
+  definitions: CaseSignal[],
+  connection?: Pick<Connection, "kafkaProjectId">,
+): Payload {
+  assertTemplateMode(template, true);
+  if (!item.name.trim()) throw new Error("请填写用例名称。");
+  if (
+    !Number.isSafeInteger(item.intervalMs) ||
+    item.intervalMs < 10 ||
+    item.intervalMs > 86400000
+  )
+    throw new Error("发送间隔须为 10 至 86400000 毫秒。");
+  if (!Number.isSafeInteger(item.count) || item.count < 0)
+    throw new Error("发送次数须为非负整数，0 表示持续发送。");
+  validateSimulation(item);
+  if (item.fleet) item = trainCase(item, trainList(item.fleet)[0]);
+  if (item.jsonText !== undefined) {
+    validateJsonMessage(item.jsonText);
+    return {
+      mode: "json",
+      value: item.jsonText,
+      encoding: "utf-8",
+      escape: false,
+      suffix: "",
+      packet: { fields: [], variables: {}, sequence: 0 },
+    };
+  }
+  if (template.signalTable) {
+    const table = definitions[0]?.table;
+    if (table?.source.id !== template.signalTable.id)
+      throw new Error("项目点表尚未加载，请等待或重新导入Excel点表。");
+  }
+  if (!definitions.length)
+    throw new Error(
+      "当前项目没有可发送的全量表信号，请先导入 Excel 全量信号表。",
+    );
+  const byKey = new Map(definitions.map((s) => [s.key, s]));
+  for (const key of Object.keys(item.signals))
+    if (!byKey.has(key))
+      throw new Error(`信号 ${key} 已不存在，请重新选择报文或信号。`);
+  const rules = {
+    ...item.generators,
+    ...(item.scenario && scenarioRules(item.scenario, byKey, item.intervalMs)),
+  };
+  for (const [key, value] of Object.entries(item.signals)) {
+    const signal = byKey.get(key)!;
+    if (value.length > 1024)
+      throw new Error(`信号「${signal.name}」的发送值不能超过 1024 个字符。`);
+    if (
+      !rules[key] &&
+      isBooleanSignal(signal) &&
+      value !== "0" &&
+      value !== "1"
+    )
+      throw new Error(
+        `信号「${signal.name}」为布尔类型，常量值只能为 0 或 1。`,
+      );
+  }
+  if (Object.keys(rules).length > 128)
+    throw new Error("每用例最多 128 个动态信号。");
+  for (const [key, rule] of Object.entries(rules)) {
+    if (!Object.hasOwn(item.signals, key) || !byKey.has(key))
+      throw new Error("动态信号须先勾选且仍存在于点表中。");
+    if (!item.scenario?.tracks[key]) validateGenerator(rule);
+    if (!numericKind(byKey.get(key)!))
+      throw new Error("动态生成仅支持数值或布尔信号。");
+  }
+  if (
+    item.generatorOffsetMinutes !== undefined &&
+    (!Number.isInteger(item.generatorOffsetMinutes) ||
+      Math.abs(item.generatorOffsetMinutes) > 1439)
+  )
+    throw new Error("函数时区偏移须为 -1439 至 1439 分钟。");
+  validateCaseVariables(item.variables);
+  if (
+    !Object.hasOwn(item.variables ?? {}, "trainNumber") &&
+    item.trainNumber !== undefined &&
+    item.trainNumber !== "" &&
+    !/^\d{1,5}$/.test(item.trainNumber)
+  )
+    throw new Error("列车编号须为 1–5 位数字。");
+  const signalsMap: Record<string, string> = {};
+  for (const signal of definitions) {
+    const vid = signal.pma?.id ?? signal.field?.id ?? signal.key;
+    if (!Object.hasOwn(signalsMap, vid))
+      signalsMap[vid] = signal.pma?.defaultValue ?? signal.defaultValue;
+  }
+  const generators: GeneratorTarget[] = [];
+  for (const [key, value] of Object.entries(item.signals)) {
+    const signal = byKey.get(key)!;
+    const vid = signal.pma?.id ?? signal.field?.id ?? signal.key;
+    if (rules[key]) {
+      const target = generatorTarget(signal, rules[key]);
+      target.id = vid;
+      if (
+        rules[key].mode === "random" &&
+        signal.pma &&
+        signal.kind !== "STRING"
+      ) {
+        const range = rules[key] as Extract<
+          SignalGenerator,
+          { mode: "random" }
+        >;
+        // Validate random bounds against signal numeric range using a scratch buffer.
+        const scratch = new Uint8Array(8);
+        const checkSignal = { ...signal.pma, offset: 0, baseOffset: 0 };
+        setSignalValue(scratch, checkSignal, range.min);
+        setSignalValue(scratch, checkSignal, range.max);
+      }
+      generators.push(target);
+    } else {
+      signalsMap[vid] = value;
+    }
+  }
+  const now = Date.now();
+  const trainId = resolveKafkaTrainId(template, item);
+  const projectId = resolveKafkaProjectId(
+    template,
+    item,
+    definitions,
+    connection,
+  );
+  const variables: Record<string, string> = {
+    ...template.variables,
+    ...item.variables,
+    trainNumber:
+      item.variables?.trainNumber?.trim() ||
+      item.trainNumber?.trim() ||
+      template.variables.trainNumber ||
+      trainId,
+    ...(projectId ? { p_id: projectId } : {}),
+  };
+  return {
+    mode: "kafka-signals",
+    value: JSON.stringify({
+      packKey: String(now),
+      signals: signalsMap,
+      time: now,
+      train_id: trainId,
+      p_id: projectId,
+    }),
+    encoding: "utf-8",
+    escape: false,
+    suffix: "",
+    packet: {
+      fields: [],
+      variables,
+      sequence: 0,
+      ...(generators.length
+        ? {
+            generators,
+            generatorOffsetMinutes: item.generatorOffsetMinutes ?? 480,
+          }
+        : {}),
+    },
+  };
+}
+
+const kafkaSignalsCache = new WeakMap<object, Record<string, unknown> | null>();
+function parseKafkaSignalBytes(
+  bytes: readonly number[] | Uint8Array,
+): Record<string, unknown> | null {
+  if (bytes.length < 2 || bytes[0] !== 0x7b) return null;
+  const cached = kafkaSignalsCache.get(bytes);
+  if (cached !== undefined) return cached;
+  try {
+    const raw = bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes);
+    const parsed: unknown = JSON.parse(new TextDecoder().decode(raw));
+    const signals =
+      parsed &&
+      typeof parsed === "object" &&
+      "signals" in parsed &&
+      parsed.signals &&
+      typeof parsed.signals === "object" &&
+      !Array.isArray(parsed.signals)
+        ? (parsed.signals as Record<string, unknown>)
+        : null;
+    kafkaSignalsCache.set(bytes, signals);
+    return signals;
+  } catch {
+    kafkaSignalsCache.set(bytes, null);
+    return null;
+  }
+}
+
 export function actualSignalValue(
   bytes: readonly number[] | Uint8Array,
   packet: Pick<Packet, "spans">,
   signal: CaseSignal,
 ): string {
   if (!bytes.length) return "—";
+  if (!packet.spans.length) {
+    const kafkaSignals = parseKafkaSignalBytes(bytes);
+    if (kafkaSignals) {
+      const vid = signal.pma?.id ?? signal.field?.id ?? signal.key;
+      const val = kafkaSignals[vid];
+      return typeof val === "string"
+        ? val
+        : val !== undefined
+          ? String(val)
+          : "未输出";
+    }
+  }
   if (signal.pma) {
     const span = packet.spans.find(
       (s) => s.id === (signal.pma?.payloadFieldId ?? "payload"),

@@ -110,7 +110,8 @@ export class SignalTracePool {
 }
 
 export const isNumericSignal = (signal: CaseSignal) =>
-  !!signal.pma || /^(?:[ui](?:8|16|32|64)|f(?:32|64))$/.test(signal.kind);
+  (!!signal.pma && signal.kind !== "STRING") ||
+  /^(?:[ui](?:8|16|32|64)|f(?:32|64))$/.test(signal.kind);
 export type SignalPoint = {
   timestamp: number;
   value: number | null;
@@ -124,7 +125,7 @@ export function decodeSignalTrace(
     const display = actualSignalValue(frame.bytes, frame, signal);
     const numeric = Number(display);
     const integer = signal.pma
-      ? !signal.kind.startsWith("REAL")
+      ? !signal.kind.startsWith("REAL") && !display.includes(".")
       : /^[ui]/.test(signal.kind);
     return {
       timestamp: frame.timestamp,

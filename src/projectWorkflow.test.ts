@@ -347,4 +347,53 @@ describe("project setup workflow", () => {
     item.connectionIds = [item.connectionId, item.connectionId];
     expect(() => validateWorkspace(next.workspace)).toThrow("地址列表");
   });
+  it("validates Kafka addresses and allows full-table Excel projects without binary packet fields", () => {
+    const ws = initialWorkspace();
+    const created = createProjectWorkspace(ws, "A8S Kafka", EXCEL_TEMPLATE_ID);
+    const kafkaConn = {
+      ...newConnection(),
+      name: "Kafka 集群",
+      protocol: "kafka",
+      kafkaBrokers: "10.0.0.1:9092, 10.0.0.2:9092",
+      kafkaTopic: "train-signals-a8s",
+      kafkaProjectId: "A8S",
+    };
+    created.workspace.connections.push(kafkaConn);
+    created.project.connectionIds = [kafkaConn.id];
+    expect(connectionIssue(kafkaConn)).toBe("");
+    expect(
+      connectionIssue({ ...kafkaConn, kafkaBrokers: "10.0.0.1" }),
+    ).toContain("端口");
+    expect(connectionIssue({ ...kafkaConn, kafkaTopic: "" })).toContain(
+      "Topic",
+    );
+
+    const template = created.workspace.templates.find(
+      (t) => t.id === created.project.templateId,
+    )!;
+    template.profile = "excel-points-v1";
+    template.signalTable = {
+      id: "full-table-id",
+      name: "全量表",
+      fieldId: "unused",
+      baseOffset: 35,
+      endian: "be",
+      payloadLength: 1,
+      signalCount: 27950,
+      sourceFile: "PMA8S.xlsx",
+      sheet: "全量表",
+      fullTable: true,
+      projectCode: "PMA8S",
+    };
+    expect(projectReadiness(created.workspace, created.project).issues).toEqual(
+      [],
+    );
+    expect(() => validateWorkspace(created.workspace)).not.toThrow();
+
+    // Adding a binary TCP connection to a multi-package fullTable project reports a clear readiness issue.
+    created.project.connectionIds.push(created.workspace.connections[0].id);
+    expect(
+      projectReadiness(created.workspace, created.project).issues.join(";"),
+    ).toContain("多包全量表");
+  });
 });

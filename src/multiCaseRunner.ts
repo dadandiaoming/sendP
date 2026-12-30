@@ -1,6 +1,11 @@
 import { CaseRunner, isCaseActive, targetName } from "./caseRunner";
 import type { CaseInvoke, CaseRun, CaseStatus } from "./caseRunner";
-import { buildCasePayload, caseConnectionIds, caseKey } from "./projectModel";
+import {
+  buildCasePayload,
+  buildKafkaCasePayload,
+  caseConnectionIds,
+  caseKey,
+} from "./projectModel";
 import type { CaseSignal, SendCase } from "./projectModel";
 import type { Connection, NetworkEvent, Payload, Template } from "./types";
 import { scheduleWindow, trainCase, validateFleetTargets } from "./simulation";
@@ -20,7 +25,7 @@ type Snapshot = {
   targets: Connection[];
   definitions: CaseSignal[];
   trains: (string | undefined)[];
-  payload: Payload;
+  payloads: Record<string, Payload>;
 };
 export type ScheduledCase = {
   startAt: number;
@@ -173,13 +178,27 @@ export class MultiCaseRunner {
       ids.some((id) => !connections.some((c) => c.id === id))
     )
       throw new Error("请选择至少一个有效的项目通信地址。");
-    const payload = buildCasePayload(template, item, definitions);
+    const targets = ids.map((id) => connections.find((c) => c.id === id)!);
     if (
       item.jsonText === undefined &&
-      connections.some((c) => ids.includes(c.id) && c.protocol === "websocket")
+      targets.some((c) => c.protocol === "websocket")
     )
       throw new Error("WebSocket 用例请选择 JSON 消息模式。");
-    const targets = ids.map((id) => connections.find((c) => c.id === id)!);
+    const payloads: Record<string, Payload> = {};
+    let binaryPayload: Payload | undefined;
+    for (const target of targets) {
+      if (target.protocol === "kafka") {
+        payloads[target.id] = buildKafkaCasePayload(
+          template,
+          item,
+          definitions,
+          target,
+        );
+      } else {
+        binaryPayload ??= buildCasePayload(template, item, definitions);
+        payloads[target.id] = binaryPayload;
+      }
+    }
     const trains = item.fleet
       ? validateFleetTargets(item.fleet, targets)
       : [undefined];
@@ -189,7 +208,7 @@ export class MultiCaseRunner {
       ...structuredClone({ item, template, targets }),
       definitions,
       trains,
-      payload,
+      payloads,
     };
   }
   private busy(key: string) {
@@ -273,8 +292,15 @@ export class MultiCaseRunner {
     );
   }
   private async begin(snapshot: Snapshot, stopAt?: number) {
-    const { projectId, item, template, targets, definitions, trains, payload } =
-      snapshot;
+    const {
+      projectId,
+      item,
+      template,
+      targets,
+      definitions,
+      trains,
+      payloads,
+    } = snapshot;
     const key = caseKey(projectId, item.id);
     for (const old of this.groups.get(key)?.keys ?? []) this.engine.forget(old);
     const group: Group = {
@@ -289,18 +315,22 @@ export class MultiCaseRunner {
     try {
       for (const [index, train] of trains.entries()) {
         const childItem = train ? trainCase(item, train) : item;
-        const childPayload = train
-          ? {
-              ...payload,
-              packet: {
-                ...payload.packet,
-                variables: { ...payload.packet.variables, trainNumber: train },
-              },
-            }
-          : payload;
         for (const connection of targets) {
           if (group.stopping || !this.engine.active) return;
           if (train && group.stoppedTrains.has(train)) break;
+          const basePayload = payloads[connection.id];
+          const childPayload = train
+            ? {
+                ...basePayload,
+                packet: {
+                  ...basePayload.packet,
+                  variables: {
+                    ...basePayload.packet.variables,
+                    trainNumber: train,
+                  },
+                },
+              }
+            : basePayload;
           const child = {
             ...childItem,
             id: JSON.stringify([item.id, connection.id, train]),

@@ -5,7 +5,11 @@ import type {
   Payload,
   Template,
 } from "./types";
-import { buildCasePayload, caseKey } from "./projectModel";
+import {
+  buildCasePayload,
+  buildKafkaCasePayload,
+  caseKey,
+} from "./projectModel";
 import type { CaseSignal, SendCase } from "./projectModel";
 import { recordTraffic } from "./workbenchChartData";
 import type { TrafficHistory } from "./workbenchChartData";
@@ -87,7 +91,58 @@ export function targetName(run: CaseRun) {
 }
 export type RunTiming = Pick<CaseRun, "fleetTrain" | "notBefore" | "stopAt">;
 
-// Every run has a fresh session ID; late events cannot mutate its replacement.
+function formatKafkaLogPreview(
+  bytes: number[],
+  selectedSignals: CaseSignal[],
+): string {
+  if (bytes.length <= 65536) {
+    return new TextDecoder().decode(new Uint8Array(bytes));
+  }
+  try {
+    const parsed = JSON.parse(
+      new TextDecoder().decode(new Uint8Array(bytes)),
+    ) as {
+      packKey?: unknown;
+      signals?: Record<string, unknown>;
+      time?: unknown;
+      train_id?: unknown;
+      p_id?: unknown;
+    };
+    if (parsed && typeof parsed === "object" && parsed.signals) {
+      const entries = Object.entries(parsed.signals);
+      const picked: Record<string, unknown> = {};
+      for (const sig of selectedSignals) {
+        const vid = sig.pma?.id ?? sig.field?.id ?? sig.key;
+        if (Object.hasOwn(parsed.signals, vid))
+          picked[vid] = parsed.signals[vid];
+      }
+      for (const [k, v] of entries) {
+        if (Object.keys(picked).length >= 24) break;
+        if (!Object.hasOwn(picked, k)) picked[k] = v;
+      }
+      return (
+        JSON.stringify(
+          {
+            packKey: parsed.packKey,
+            signals: picked,
+            time: parsed.time,
+            train_id: parsed.train_id,
+            p_id: parsed.p_id,
+          },
+          null,
+          2,
+        ) +
+        `\n（Kafka 全量消息共 ${entries.length.toLocaleString()} 个 VID · ${(bytes.length / 1024).toFixed(1)} KiB，已展示已选及前 24 个信号）`
+      );
+    }
+  } catch {
+    // Fall back to byte prefix preview below.
+  }
+  return (
+    new TextDecoder().decode(new Uint8Array(bytes.slice(0, 65536))) +
+    "\n（仅展示前 64 KiB）"
+  );
+}
 export type CaseInvoke = <T = unknown>(
   command: string,
   args?: Record<string, unknown>,
@@ -123,18 +178,23 @@ export class CaseRunner {
         },
       ];
     if (event.kind === "tx" || event.kind === "rx") {
-      if (run.item.jsonText !== undefined) {
-        const text = new TextDecoder().decode(
-          new Uint8Array(event.bytes.slice(0, 65536)),
-        );
+      if (
+        run.item.jsonText !== undefined ||
+        run.payload?.mode === "kafka-signals" ||
+        run.connection.protocol === "kafka"
+      ) {
+        const text =
+          run.payload?.mode === "kafka-signals"
+            ? formatKafkaLogPreview(event.bytes, run.definitions)
+            : new TextDecoder().decode(
+                new Uint8Array(event.bytes.slice(0, 65536)),
+              ) + (event.bytes.length > 65536 ? "\n（仅展示前 64 KiB）" : "");
         run.messages = [
           ...(run.messages ?? []).slice(-19),
           {
             kind: event.kind,
             timestamp: event.timestamp,
-            text:
-              text +
-              (event.bytes.length > 65536 ? "\n（仅展示前 64 KiB）" : ""),
+            text,
           },
         ];
       }
@@ -145,7 +205,9 @@ export class CaseRunner {
       recordTraffic(run.traffic, event);
       if (
         event.kind === "tx" &&
-        (event.spans || run.item.jsonText !== undefined) &&
+        (event.spans ||
+          run.item.jsonText !== undefined ||
+          run.payload?.mode === "kafka-signals") &&
         event.timestamp >= (run.lastTxAt ?? 0)
       ) {
         const packetBytes = event.packetBytes ?? event.bytes;
@@ -221,9 +283,19 @@ export class CaseRunner {
     if (!this.ready) throw new Error("请在桌面端等待网络引擎就绪。");
     const key = caseKey(projectId, item.id);
     if (isCaseActive(this.runs[key])) return;
-    const payload = prepared ?? buildCasePayload(template, item, definitions);
+    const payload =
+      prepared ??
+      (connection.protocol === "kafka"
+        ? buildKafkaCasePayload(template, item, definitions, connection)
+        : buildCasePayload(template, item, definitions));
     if (connection.protocol === "websocket" && payload.mode !== "json")
       throw new Error("WebSocket 用例请选择 JSON 消息模式。");
+    if (
+      connection.protocol === "kafka" &&
+      payload.mode !== "kafka-signals" &&
+      payload.mode !== "json"
+    )
+      throw new Error("Kafka 地址仅支持发送全量表信号 JSON 或 JSON 消息。");
     this.forget(key);
     const run: CaseRun = {
       ...timing,
@@ -275,10 +347,19 @@ export class CaseRunner {
               hex: "",
               spans: [],
             }
-          : await this.invoke<Packet>("build_packet", {
-              request: payload.packet,
-              suffix: "",
-            });
+          : payload.mode === "kafka-signals"
+            ? {
+                bytes: await this.invoke<number[]>("preview_payload", {
+                  payload,
+                  sequence: 0,
+                }),
+                hex: "",
+                spans: [],
+              }
+            : await this.invoke<Packet>("build_packet", {
+                request: payload.packet,
+                suffix: "",
+              });
       if (!isCaseActive(run) || run.status === "stopping" || !this.active)
         return;
       this.pending.set(run.id, async () => {

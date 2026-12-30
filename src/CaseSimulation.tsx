@@ -37,7 +37,11 @@ export function trainLabel(item: SendCase, defaultTrain?: string) {
     }
   }
   return (
-    item.variables?.trainNumber ?? (item.trainNumber || defaultTrain || "—")
+    item.variables?.train_id ||
+    item.variables?.trainNumber ||
+    item.trainNumber ||
+    defaultTrain ||
+    "—"
   );
 }
 

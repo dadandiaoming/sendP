@@ -86,9 +86,9 @@ export function validateFleetTargets(fleet: Fleet, targets: Connection[]) {
   if (numbers.length * targets.length > MAX_SESSIONS)
     throw new Error("车数 × 地址数不能超过 100 个独立连接。");
   for (const c of targets) {
-    if (!["tcp-client", "udp"].includes(c.protocol))
-      throw new Error("批量列车请使用 TCP 客户端或 UDP 地址。");
-    if (c.localPort !== 0)
+    if (!["tcp-client", "udp", "kafka"].includes(c.protocol))
+      throw new Error("批量列车请使用 TCP 客户端、UDP 或 Kafka 地址。");
+    if (c.protocol !== "kafka" && c.localPort !== 0)
       throw new Error(
         "请把「" + c.name + "」的本地绑定端口设为 0，供每列车独立分配。",
       );

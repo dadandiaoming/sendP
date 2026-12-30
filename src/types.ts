@@ -57,6 +57,9 @@ export type Connection = {
   name: string;
   protocol: string;
   websocketUrl?: string;
+  kafkaBrokers?: string;
+  kafkaTopic?: string;
+  kafkaProjectId?: string;
   host: string;
   port: number;
   localHost: string;
@@ -397,6 +400,7 @@ export function validateTemplate(
     validatePointSource(v.signalTable);
     if (
       !options.allowMissingPayload &&
+      !(v.signalTable as PointTableSource).fullTable &&
       (!Array.isArray(v.fields) ||
         !v.fields.some(
           (f: unknown) =>
@@ -435,10 +439,14 @@ export function validateWorkspace(
       !["id", "name", "protocol", "host", "localHost"].every(
         (k) => typeof c[k] === "string",
       ) ||
-      !["tcp-client", "tcp-server", "udp", "websocket"].includes(
+      !["tcp-client", "tcp-server", "udp", "websocket", "kafka"].includes(
         String(c.protocol),
       ) ||
       (c.websocketUrl !== undefined && typeof c.websocketUrl !== "string") ||
+      (c.kafkaBrokers !== undefined && typeof c.kafkaBrokers !== "string") ||
+      (c.kafkaTopic !== undefined && typeof c.kafkaTopic !== "string") ||
+      (c.kafkaProjectId !== undefined &&
+        typeof c.kafkaProjectId !== "string") ||
       !["port", "localPort", "timeoutMs"].every((k) =>
         Number.isInteger(c[k]),
       ) ||

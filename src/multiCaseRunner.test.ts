@@ -26,8 +26,10 @@ function setup() {
   const template = ws.templates[0];
   const definitions = caseSignals(template, []);
   const invoke = vi.fn(
-    async (command: string, _args?: Record<string, unknown>) =>
-      command === "build_packet" ? packet : undefined,
+    async (
+      command: string,
+      _args?: Record<string, unknown>,
+    ): Promise<unknown> => (command === "build_packet" ? packet : undefined),
   );
   const runner = new MultiCaseRunner(invoke as CaseInvoke);
   runner.ready = true;
@@ -167,5 +169,69 @@ describe("multi-address case execution", () => {
     s.item.connectionIds = [s.connections[0].id, s.connections[0].id];
     await expect(s.start()).rejects.toThrow();
     expect(s.invoke).not.toHaveBeenCalled();
+  });
+  it("sends full-table signal JSON to Kafka targets and binary frames to TCP targets in the same case", async () => {
+    const s = setup();
+    s.connections[1].protocol = "kafka";
+    s.connections[1].kafkaBrokers = "127.0.0.1:9092";
+    s.connections[1].kafkaTopic = "train-signals";
+    s.connections[1].kafkaProjectId = "A8S";
+    s.item.intervalMs = 500;
+    s.item.variables = { trainNumber: "39" };
+    const firstKey = s.definitions[0].key;
+    s.item.signals = { [firstKey]: "1" };
+    s.invoke.mockImplementation(
+      async (command: string, args?: Record<string, unknown>) => {
+        if (command === "build_packet") return packet;
+        if (command === "preview_payload") {
+          const p = args?.payload as { value: string };
+          return Array.from(new TextEncoder().encode(p.value));
+        }
+        return undefined;
+      },
+    );
+
+    await s.start();
+    s.event(0, "connected");
+    s.event(1, "connected");
+    await flush();
+
+    const jobs = s.invoke.mock.calls.filter((c) => c[0] === "start_job");
+    expect(jobs).toHaveLength(2);
+    const tcpReq = (
+      jobs[0][1] as {
+        request: { payload: { mode: string }; intervalMs: number };
+      }
+    ).request;
+    const kafkaReq = (
+      jobs[1][1] as {
+        request: {
+          payload: { mode: string; value: string };
+          intervalMs: number;
+        };
+      }
+    ).request;
+    expect(tcpReq.payload.mode).toBe("builder");
+    expect(kafkaReq.payload.mode).toBe("kafka-signals");
+    expect(kafkaReq.intervalMs).toBe(500);
+    const kafkaJson = JSON.parse(kafkaReq.payload.value);
+    expect(kafkaJson.train_id).toBe("00039");
+    expect(kafkaJson.p_id).toBe("A8S");
+    expect(kafkaJson.signals[s.definitions[0].field!.id]).toBe("1");
+
+    const wireBytes = Array.from(
+      new TextEncoder().encode(kafkaReq.payload.value),
+    );
+    s.event(1, "tx", {
+      timestamp: 200000,
+      tx: 1,
+      txBytes: wireBytes.length,
+      bytes: wireBytes,
+      spans: [],
+    });
+    expect(s.runner.runs[s.key].targets![1].lastBytes).toEqual(wireBytes);
+    expect(s.runner.runs[s.key].targets![1].messages?.[0]?.text).toContain(
+      '"p_id":"A8S"',
+    );
   });
 });

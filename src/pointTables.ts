@@ -9,6 +9,8 @@ export type PointTableSource = {
   signalCount: number;
   sourceFile: string;
   sheet: string;
+  fullTable?: boolean;
+  projectCode?: string;
 };
 export type PointTable = {
   source: PointTableSource;
@@ -47,7 +49,10 @@ export function validatePointSource(v: unknown): asserts v is PointTableSource {
     s.payloadLength < 1 ||
     s.payloadLength > 1048576 ||
     s.signalCount < 1 ||
-    s.signalCount > 30000
+    s.signalCount > 30000 ||
+    (s.fullTable !== undefined && typeof s.fullTable !== "boolean") ||
+    (s.projectCode !== undefined &&
+      (typeof s.projectCode !== "string" || s.projectCode.length > 64))
   )
     throw new Error("Excel点表来源配置无效。");
 }
@@ -66,24 +71,33 @@ export function validatePointTable(v: unknown): asserts v is PointTable {
     throw new Error("点表默认载荷长度无效。");
   const ids = new Set<string>();
   const rows = new Set<number>();
+  const fullTable = !!t.source.fullTable;
   for (const s of t.signals) {
+    const allowedKind =
+      kinds.includes(s?.kind) || (fullTable && s?.kind === "STRING");
     const width =
-      s?.kind === "BOOLEAN1" ? 1 : Number(s?.kind?.match(/\d+/)?.[0]) / 8;
+      s?.kind === "BOOLEAN1" || s?.kind === "STRING"
+        ? 1
+        : Number(s?.kind?.match(/\d+/)?.[0]) / 8;
     if (
       !s ||
       typeof s.id !== "string" ||
       !s.id ||
       s.id.length > 128 ||
       ids.has(s.id) ||
-      !kinds.includes(s.kind) ||
+      !allowedKind ||
       ![s.row, s.offset, s.bit].every(Number.isSafeInteger) ||
       s.row < 1 ||
       rows.has(s.row) ||
-      s.offset < t.source.baseOffset ||
-      s.offset - t.source.baseOffset + width > t.source.payloadLength ||
+      (fullTable
+        ? s.offset < 0 || s.offset > 1048576
+        : s.offset < t.source.baseOffset ||
+          s.offset - t.source.baseOffset + width > t.source.payloadLength) ||
       s.bit < 0 ||
       s.bit > 7 ||
       (s.kind !== "BOOLEAN1" && s.bit !== 0) ||
+      (s.defaultValue !== undefined &&
+        (typeof s.defaultValue !== "string" || s.defaultValue.length > 1024)) ||
       !["name", "description", "note", "system", "car", "port"].every(
         (k) => typeof (s as unknown as Record<string, unknown>)[k] === "string",
       )
@@ -204,7 +218,8 @@ export async function hydratePointTables(data: unknown): Promise<unknown> {
       table.source.baseOffset !== source.baseOffset ||
       table.source.payloadLength !== source.payloadLength ||
       table.source.endian !== source.endian ||
-      table.source.signalCount !== source.signalCount
+      table.source.signalCount !== source.signalCount ||
+      Boolean(table.source.fullTable) !== Boolean(source.fullTable)
     )
       throw new Error("点表来源与模板引用不一致。");
     remap.set(source.id, {

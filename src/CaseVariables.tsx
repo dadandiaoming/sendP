@@ -8,21 +8,24 @@ export default function CaseVariables({
   item,
   onChange,
   trainNumbers = [],
+  excludeKeys = [],
 }: {
   defaults: Record<string, string>;
   item: SendCase;
   onChange: (item: SendCase) => void;
   trainNumbers?: string[];
+  excludeKeys?: string[];
 }) {
   const overrides = item.variables ?? {};
   const legacyTrain = item.trainNumber !== undefined && item.trainNumber !== "";
+  const hidden = new Set(["seq", "timestamp", "random", ...excludeKeys]);
   const keys = [
     ...new Set([
       ...Object.keys(defaults),
       ...Object.keys(overrides),
       ...(legacyTrain ? ["trainNumber"] : []),
     ]),
-  ].filter((key) => !["seq", "timestamp", "random"].includes(key));
+  ].filter((key) => !hidden.has(key));
   if (!keys.length) return null;
   function update(key: string, value?: string) {
     const variables =

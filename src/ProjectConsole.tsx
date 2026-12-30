@@ -24,11 +24,16 @@ import type { Workspace } from "./types";
 import {
   actualSignalValue,
   buildCasePayload,
+  buildKafkaCasePayload,
   caseKey,
   caseSignals,
+  detectTemplateProjectId,
   newCase,
   caseConnectionIds,
+  resolveKafkaProjectId,
+  resolveKafkaTrainId,
 } from "./projectModel";
+import { connectionaddressSummary } from "./projectWorkflow";
 import type { CaseSignal, Project, SendCase } from "./projectModel";
 import type { Pma8tSignal } from "./pma8tSignals";
 import { caseStatusNames, isCaseActive } from "./useCaseRuntime";
@@ -72,6 +77,7 @@ const bytes = (n: number) =>
       : `${n} B`;
 const protocolNames: Record<string, string> = {
   websocket: "WebSocket",
+  kafka: "Kafka",
   "tcp-client": "TCP 客户端",
   "tcp-server": "TCP 服务端",
   udp: "UDP",
@@ -191,6 +197,18 @@ export default function ProjectConsole({
     run?.targets?.find((t) => targetKey(t) === targetId) ??
     run?.targets?.[0] ??
     run;
+  const draftTargets = useMemo(
+    () =>
+      draft
+        ? ws.connections.filter((c) => caseConnectionIds(draft).includes(c.id))
+        : [],
+    [ws.connections, draft],
+  );
+  const draftHasKafka = draftTargets.some((c) => c.protocol === "kafka");
+  const draftKafkaOnly =
+    draftTargets.length > 0 &&
+    draftTargets.every((c) => c.protocol === "kafka");
+  const firstKafkaTarget = draftTargets.find((c) => c.protocol === "kafka");
   const dirty = !!draft && JSON.stringify(draft) !== JSON.stringify(savedCase);
   const missingExcel = template?.mode === "excel" && !template.signalTable;
   const signalReady =
@@ -393,38 +411,53 @@ export default function ProjectConsole({
   async function saveCase() {
     if (!project || !draft || !template || locked) return;
     try {
-      if (
-        !caseConnectionIds(draft).length ||
-        caseConnectionIds(draft).some(
-          (id) => !project.connectionIds.includes(id),
-        )
-      )
+      const ids = caseConnectionIds(draft);
+      if (!ids.length || ids.some((id) => !project.connectionIds.includes(id)))
         throw new Error("请选择项目内的连接配置。");
-      const generatedPayload = buildCasePayload(template, draft, signals);
-      if (draft.fleet)
-        validateFleetTargets(
-          draft.fleet,
-          ws.connections.filter((c) => caseConnectionIds(draft).includes(c.id)),
-        );
+      const targets = ws.connections.filter((c) => ids.includes(c.id));
+      if (draft.fleet) validateFleetTargets(draft.fleet, targets);
       if (
         draft.jsonText === undefined &&
-        ws.connections.some(
-          (c) =>
-            caseConnectionIds(draft).includes(c.id) &&
-            c.protocol === "websocket",
-        )
+        targets.some((c) => c.protocol === "websocket")
       )
         throw new Error("WebSocket 用例请选择 JSON 消息模式。");
-      if (
-        generatedPayload.packet.generators?.length &&
-        (isTauri() || Object.keys(draft.generators ?? {}).length)
-      ) {
-        if (!isTauri())
-          throw new Error("动态生成校验需要桌面端，请在桌面应用中保存。");
-        await invoke("build_packet", {
-          request: generatedPayload.packet,
-          suffix: "",
-        });
+      const kafkaTargets = targets.filter((c) => c.protocol === "kafka");
+      const binaryTargets = targets.filter(
+        (c) => c.protocol !== "kafka" && c.protocol !== "websocket",
+      );
+      if (binaryTargets.length || (!kafkaTargets.length && targets.length)) {
+        const generatedPayload = buildCasePayload(template, draft, signals);
+        if (
+          generatedPayload.packet.generators?.length &&
+          (isTauri() || Object.keys(draft.generators ?? {}).length)
+        ) {
+          if (!isTauri())
+            throw new Error("动态生成校验需要桌面端，请在桌面应用中保存。");
+          await invoke("build_packet", {
+            request: generatedPayload.packet,
+            suffix: "",
+          });
+        }
+      }
+      for (const kafkaTarget of kafkaTargets) {
+        const kafkaPayload = buildKafkaCasePayload(
+          template,
+          draft,
+          signals,
+          kafkaTarget,
+        );
+        if (
+          kafkaPayload.mode === "kafka-signals" &&
+          kafkaPayload.packet.generators?.length &&
+          (isTauri() || Object.keys(draft.generators ?? {}).length)
+        ) {
+          if (!isTauri())
+            throw new Error("动态生成校验需要桌面端，请在桌面应用中保存。");
+          await invoke("preview_payload", {
+            payload: kafkaPayload,
+            sequence: 0,
+          });
+        }
       }
       changeProject(project.id, (p) => ({
         ...p,
@@ -579,7 +612,7 @@ export default function ProjectConsole({
                           .map((c) =>
                             c.protocol === "tcp-server"
                               ? `${c.name}（监听 ${c.localHost}:${c.localPort}，向已连接客户端发送）`
-                              : `${c.name}（${c.protocol === "websocket" ? c.websocketUrl : `${c.host}:${c.port}`}）`,
+                              : `${c.name}（${connectionaddressSummary(c)}）`,
                           )
                           .join("、") || "未配置地址"}{" "}
                         · 间隔 {observedCase.item.intervalMs} ms ·{" "}
@@ -715,7 +748,13 @@ export default function ProjectConsole({
                 connections={ws.connections}
                 now={runtime.now}
               />
-              {observedCase?.item.jsonText !== undefined && (
+              {(observedCase?.item.jsonText !== undefined ||
+                (observedCase &&
+                  ws.connections.some(
+                    (c) =>
+                      caseConnectionIds(observedCase.item).includes(c.id) &&
+                      c.protocol === "kafka",
+                  ))) && (
                 <JsonMessageLog
                   run={observedCase.run?.targets?.[0] ?? observedCase.run}
                 />
@@ -1284,6 +1323,8 @@ export default function ProjectConsole({
                 item={draft}
                 signals={signals}
                 ready={signalReady}
+                kafkaMode={draftKafkaOnly}
+                connection={firstKafkaTarget}
               />
             }
           />
@@ -1362,7 +1403,7 @@ export default function ProjectConsole({
                               {c?.name ?? "地址已删除"}
                               <small>
                                 {c
-                                  ? `${protocolNames[c.protocol]} · ${c.protocol === "websocket" ? c.websocketUrl : c.protocol === "tcp-server" ? `${c.localHost}:${c.localPort}` : `${c.host}:${c.port}`}`
+                                  ? `${protocolNames[c.protocol] ?? c.protocol} · ${connectionaddressSummary(c)}`
                                   : "请修复配置"}
                               </small>
                             </span>
@@ -1399,12 +1440,96 @@ export default function ProjectConsole({
                       }
                     />
                   </label>
+                  {draftHasKafka &&
+                    draft.jsonText === undefined &&
+                    template && (
+                      <>
+                        <label>
+                          Kafka 列车号 train_id
+                          <Input
+                            aria-label="Kafka 列车号 train_id"
+                            list="kafka-case-trains"
+                            disabled={!!draft.fleet}
+                            value={
+                              draft.variables?.train_id ??
+                              draft.variables?.trainNumber ??
+                              draft.trainNumber ??
+                              ""
+                            }
+                            placeholder={
+                              draft.fleet
+                                ? "由上方多列车模拟自动生成（补齐 5 位）"
+                                : `默认 ${resolveKafkaTrainId(template, { ...draft, variables: undefined, trainNumber: undefined })}（数字自动补齐 5 位）`
+                            }
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              const nextVars = { ...draft.variables };
+                              if (val.trim()) nextVars.train_id = val;
+                              else delete nextVars.train_id;
+                              setDraft({
+                                ...draft,
+                                variables: Object.keys(nextVars).length
+                                  ? nextVars
+                                  : undefined,
+                              });
+                            }}
+                          />
+                          <small>
+                            {draft.fleet
+                              ? "批量车号会逐车补齐为 5 位写入 train_id。"
+                              : `实际发送 train_id：${resolveKafkaTrainId(template, draft)}`}
+                          </small>
+                        </label>
+                        <label>
+                          Kafka 项目标识 p_id
+                          <Input
+                            aria-label="Kafka 项目标识 p_id"
+                            value={draft.variables?.p_id ?? ""}
+                            placeholder={`默认 ${firstKafkaTarget?.kafkaProjectId?.trim() || detectTemplateProjectId(template, signals) || "自动提取（如 A8S）"}`}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              const nextVars = { ...draft.variables };
+                              if (val.trim()) nextVars.p_id = val;
+                              else delete nextVars.p_id;
+                              setDraft({
+                                ...draft,
+                                variables: Object.keys(nextVars).length
+                                  ? nextVars
+                                  : undefined,
+                              });
+                            }}
+                          />
+                          <small>
+                            实际发送 p_id：
+                            {resolveKafkaProjectId(
+                              template,
+                              draft,
+                              signals,
+                              firstKafkaTarget,
+                            ) || "（未设置）"}
+                          </small>
+                        </label>
+                        <datalist id="kafka-case-trains">
+                          {[
+                            ...new Set([
+                              ...(project.trainNumbers ?? []),
+                              template.variables.trainNumber ?? "",
+                            ]),
+                          ]
+                            .filter(Boolean)
+                            .map((num) => (
+                              <option key={num} value={num} />
+                            ))}
+                        </datalist>
+                      </>
+                    )}
                 </div>
                 {draft.jsonText === undefined && template && (
                   <CaseVariables
                     defaults={template.variables}
                     item={draft}
                     onChange={setDraft}
+                    excludeKeys={draftHasKafka ? ["train_id", "p_id"] : []}
                     trainNumbers={[
                       ...(project.trainNumbers ?? []),
                       template.variables.trainNumber ?? "",
@@ -1571,22 +1696,28 @@ export default function ProjectConsole({
           {draft.jsonText !== undefined ? (
             <JsonMessageLog run={observedRun} />
           ) : (
-            <CaseSignalCharts
-              cases={[
-                {
-                  key: caseKey(project.id, draft.id),
-                  item: savedCase ?? draft,
-                  run,
-                  signals,
-                },
-              ]}
-              selectedKey={caseKey(project.id, draft.id)}
-              onSelect={() => {}}
-              connections={ws.connections}
-              now={runtime.now}
-              addressId={targetId}
-              onAddressChange={setTargetId}
-            />
+            <>
+              <CaseSignalCharts
+                cases={[
+                  {
+                    key: caseKey(project.id, draft.id),
+                    item: savedCase ?? draft,
+                    run,
+                    signals,
+                  },
+                ]}
+                selectedKey={caseKey(project.id, draft.id)}
+                onSelect={() => {}}
+                connections={ws.connections}
+                now={runtime.now}
+                addressId={targetId}
+                onAddressChange={setTargetId}
+              />
+              {(draftHasKafka ||
+                observedRun?.connection.protocol === "kafka") && (
+                <JsonMessageLog run={observedRun} />
+              )}
+            </>
           )}
           {run?.targets && (
             <section className="panel endpoint-runs">
@@ -1696,9 +1827,11 @@ export default function ProjectConsole({
                 </button>
               </div>
               <p className="case-signal-help">
-                {template?.signalTable || template?.profile === "pma8t-v08"
-                  ? "按项目全量表顺序组装完整载荷，未选信号使用内置点表默认值。修改原始整数，不做工程量换算；共享字节的冲突覆盖会在构造时提示。"
-                  : "选择模板字段作为信号。未选字段保留模板值；长度、校验与动态时间由构造器计算。重复字段的实际值展示首次实例。"}
+                {draftKafkaOnly
+                  ? "发送到 Kafka 时直接组装全量表 JSON（含 packKey、signals、time、train_id、p_id）：已选信号发送所填值或逐帧生成值，未选信号全部使用全量表默认值。"
+                  : template?.signalTable || template?.profile === "pma8t-v08"
+                    ? "按项目全量表顺序组装完整载荷，未选信号使用内置点表默认值。修改原始整数，不做工程量换算；共享字节的冲突覆盖会在构造时提示。"
+                    : "选择模板字段作为信号。未选字段保留模板值；长度、校验与动态时间由构造器计算。重复字段的实际值展示首次实例。"}
               </p>
               {signalReady && missingKeys.length > 0 && (
                 <div className="console-error" role="alert">
@@ -1819,6 +1952,8 @@ export default function ProjectConsole({
                     item={draft}
                     signals={signals}
                     ready={signalReady}
+                    kafkaMode={draftKafkaOnly}
+                    connection={firstKafkaTarget}
                   />
                 )}
               </div>
@@ -1946,7 +2081,9 @@ export default function ProjectConsole({
               </p>
             </section>
           )}
-          {draft.jsonText === undefined && observedRun?.lastBytes.length ? (
+          {draft.jsonText === undefined &&
+          observedRun?.lastBytes.length &&
+          observedRun.payload?.mode !== "kafka-signals" ? (
             <details className="panel case-frame">
               <summary>
                 最近实际报文（封装前） ·{" "}

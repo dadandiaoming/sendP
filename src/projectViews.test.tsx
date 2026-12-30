@@ -140,4 +140,36 @@ describe("project entry and two-area page rendering", () => {
     expect(html).toContain("全量表包 ID = 帧序列号 + 1");
     expect(html).not.toContain("NaN");
   });
+  it("renders Kafka producer address configuration fields and protocol tag", () => {
+    const { workspace: ws, project } = fixture();
+    ws.connections[0].protocol = "kafka";
+    ws.connections[0].kafkaBrokers = "10.0.0.1:9092, 10.0.0.2:9092";
+    ws.connections[0].kafkaTopic = "train-signals-a8s";
+    ws.connections[0].kafkaProjectId = "A8S";
+    const html = renderToString(
+      <ProjectSettings
+        ws={ws}
+        project={project}
+        page="connections"
+        setWs={noop}
+        lockedIds={new Set()}
+        onPacket={noop}
+        onAddresses={noop}
+        onReview={noop}
+        onEnter={noop}
+        busy={false}
+        error=""
+        onDelete={noop}
+        deleteLocked={false}
+      />,
+    );
+    expect(html).toContain("Kafka 生产者");
+    expect(html).toContain("KAFKA");
+    expect(html).toContain('aria-label="Kafka 地址"');
+    expect(html).toContain('aria-label="Kafka Topic"');
+    expect(html).toContain('aria-label="Kafka 项目标识"');
+    expect(html).toContain("train-signals-a8s");
+    expect(html).not.toContain('aria-label="发送封装"');
+    expect(html).not.toContain("NaN");
+  });
 });

@@ -85,7 +85,9 @@ function HistoryRecord({
   restore: (e: SendHistoryEntry) => void;
   exportEntry: (e: SendHistoryEntry) => void;
 }) {
-  const [format, setFormat] = useState("original");
+  const isJsonEntry =
+    entry.payload?.mode === "json" || entry.payload?.mode === "kafka-signals";
+  const [format, setFormat] = useState(isJsonEntry ? "text" : "original");
   const [expanded, setExpanded] = useState(false);
   let preview = "",
     error = "";
@@ -95,7 +97,11 @@ function HistoryRecord({
         format === "wire"
           ? base64Bytes(entry.wireBase64)
           : originalHistoryBytes(entry);
-      preview = hex(bytes.slice(0, 4096));
+      preview =
+        format === "text"
+          ? new TextDecoder().decode(new Uint8Array(bytes.slice(0, 4096))) +
+            (bytes.length > 4096 ? "\n（仅展示前 4096 字节）" : "")
+          : hex(bytes.slice(0, 4096));
     } catch {
       error = "此条记录无法解码，请导出网络内容核对。";
     }
@@ -132,11 +138,16 @@ function HistoryRecord({
                 aria-label={`历史内容 ${entry.id}`}
                 className="w-fit"
               >
-                {format === "wire"
-                  ? "实际网络 HEX（含封装）"
-                  : "原始报文 HEX（封装前）"}
+                {format === "text"
+                  ? "UTF-8 JSON 文本"
+                  : format === "wire"
+                    ? "实际网络 HEX（含封装）"
+                    : "原始报文 HEX（封装前）"}
               </SelectTrigger>
               <SelectContent>
+                {isJsonEntry && (
+                  <SelectItem value="text">UTF-8 JSON 文本</SelectItem>
+                )}
                 <SelectItem value="original">原始报文 HEX（封装前）</SelectItem>
                 <SelectItem value="wire">实际网络 HEX（含封装）</SelectItem>
               </SelectContent>

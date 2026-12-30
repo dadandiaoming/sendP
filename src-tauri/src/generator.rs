@@ -307,6 +307,48 @@ fn find<'a>(fields: &'a mut [Field], id: &str) -> Option<&'a mut Field> {
     }
     None
 }
+pub fn apply_json(
+    signals: &mut serde_json::Map<String, serde_json::Value>,
+    targets: &[Target],
+    ctx: Context,
+) -> Result<(), String> {
+    if targets.is_empty() {
+        return Ok(());
+    }
+    if targets.len() > 30000
+        || targets
+            .iter()
+            .filter(|t| !matches!(t.rule, Rule::Constant { .. }))
+            .count()
+            > 128
+    {
+        return Err("每用例最多 128 个动态信号".into());
+    }
+    let offset = UtcOffset::from_whole_seconds(i32::from(ctx.offset_minutes) * 60)
+        .map_err(|e| e.to_string())?;
+    let local = ctx.now.checked_to_offset(offset).ok_or("时间偏移超限")?;
+    let engine = targets
+        .iter()
+        .any(|t| matches!(t.rule, Rule::Function { .. }))
+        .then(|| engine(local));
+    for target in targets {
+        let result = (|| {
+            let value = evaluate(target, engine.as_ref(), ctx)?;
+            if value.len() > 1024 {
+                return Err("信号值长度不能超过 1024 字节".into());
+            }
+            if !matches!(target.rule, Rule::Constant { .. }) && target.kind != "string" {
+                encode(&value, &target.kind, &target.endian)?;
+            }
+            *signals
+                .get_mut(&target.id)
+                .ok_or_else(|| "全量表中未找到该 VID".to_string())? = value.into();
+            Ok(())
+        })();
+        result.map_err(|e: String| format!("信号「{}」({})：{e}", target.name, target.id))?;
+    }
+    Ok(())
+}
 pub fn apply(fields: &mut [Field], targets: &[Target], ctx: Context) -> Result<(), String> {
     if targets.len() > 30000
         || targets

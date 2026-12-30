@@ -2,10 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   actualSignalValue,
   buildCasePayload,
+  buildKafkaCasePayload,
   caseSignals,
   newCase,
   newProject,
+  normalizeProtocolProjectId,
 } from "./projectModel";
+import type { PointTable } from "./pointTables";
 import {
   createPma8tTemplate,
   field,
@@ -242,5 +245,125 @@ describe("project case packets", () => {
     expect(() => validateWorkspace(imported)).toThrow("不存在");
     project.cases[0].intervalMs = 0;
     expect(() => validateWorkspace(ws)).toThrow("用例配置");
+  });
+
+  it("builds full-table Kafka JSON with unselected defaults, selected overrides, auto p_id and 5-digit train_id", () => {
+    expect(normalizeProtocolProjectId("PMA8S")).toBe("A8S");
+    expect(normalizeProtocolProjectId("000A8S")).toBe("A8S");
+    expect(normalizeProtocolProjectId("PMA8T")).toBe("A8T");
+
+    const ws = initialWorkspace();
+    const table: PointTable = {
+      source: {
+        id: "full-a8s",
+        name: "A8S 全量表",
+        fieldId: "payload",
+        baseOffset: 35,
+        endian: "be",
+        payloadLength: 1,
+        signalCount: 3,
+        sourceFile: "a8s.xlsx",
+        sheet: "全量表",
+        fullTable: true,
+        projectCode: "PMA8S",
+      },
+      defaultPayloadHex: "00",
+      signals: [
+        {
+          id: "30000811050",
+          packageId: "8",
+          projectCode: "PMA8S",
+          defaultValue: "0",
+          row: 2,
+          system: "TCMS",
+          car: "1",
+          port: "100",
+          name: "开关信号",
+          description: "默认0",
+          note: "",
+          kind: "BOOLEAN1",
+          offset: 35,
+          bit: 0,
+        },
+        {
+          id: "30000404610",
+          packageId: "4",
+          projectCode: "PMA8S",
+          defaultValue: "0.00",
+          row: 3,
+          system: "TCMS",
+          car: "1",
+          port: "100",
+          name: "电压信号",
+          description: "保留两位小数默认值",
+          note: "",
+          kind: "REAL32",
+          offset: 35,
+          bit: 0,
+        },
+        {
+          id: "30001201760",
+          packageId: "12",
+          projectCode: "PMA8S",
+          defaultValue: "3.0.1.10",
+          row: 4,
+          system: "TCMS",
+          car: "1",
+          port: "100",
+          name: "软件版本",
+          description: "版本号默认值",
+          note: "",
+          kind: "UNSIGNED32",
+          offset: 35,
+          bit: 0,
+        },
+      ],
+    };
+    const template = {
+      ...ws.templates[0],
+      mode: "excel" as const,
+      profile: "excel-points-v1",
+      signalTable: table.source,
+      fields: [],
+      variables: {},
+    };
+    const definitions = caseSignals(template, table.signals, table);
+    const project = newProject(ws);
+    const item = newCase(project);
+    item.intervalMs = 500;
+    item.trainNumber = "39";
+    item.signals = {
+      "point:30000811050": "1",
+    };
+
+    const payload = buildKafkaCasePayload(template, item, definitions);
+    expect(payload.mode).toBe("kafka-signals");
+    const parsed = JSON.parse(payload.value);
+    expect(Object.keys(parsed)).toEqual([
+      "packKey",
+      "signals",
+      "time",
+      "train_id",
+      "p_id",
+    ]);
+    expect(parsed.packKey).toBe(String(parsed.time));
+    expect(parsed.train_id).toBe("00039");
+    expect(parsed.p_id).toBe("A8S");
+    expect(parsed.signals).toEqual({
+      "30000811050": "1",
+      "30000404610": "0.00",
+      "30001201760": "3.0.1.10",
+    });
+
+    const sentBytes = new TextEncoder().encode(payload.value);
+    expect(actualSignalValue(sentBytes, { spans: [] }, definitions[0])).toBe(
+      "1",
+    );
+    expect(actualSignalValue(sentBytes, { spans: [] }, definitions[1])).toBe(
+      "0.00",
+    );
+    expect(actualSignalValue(sentBytes, { spans: [] }, definitions[2])).toBe(
+      "3.0.1.10",
+    );
   });
 });

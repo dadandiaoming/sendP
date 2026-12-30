@@ -16,7 +16,11 @@ import type { Connection, Workspace } from "./types";
 import { newConnection } from "./types";
 import type { Project } from "./projectModel";
 import { caseConnectionIds } from "./projectModel";
-import { connectionIssue, projectReadiness } from "./projectWorkflow";
+import {
+  connectionaddressSummary,
+  connectionIssue,
+  projectReadiness,
+} from "./projectWorkflow";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -131,9 +135,16 @@ export default function ProjectSettings({
         addresses.length > 0 &&
         addresses.every((c) => c.protocol === "websocket")
           ? "JSON 内容在发送用例中配置，无需 HEX 报文字段"
-          : template
-            ? `${template.name} · ${template.fields.length} 个顶层字段`
-            : "尚未配置报文",
+          : addresses.length > 0 &&
+              addresses.every((c) => c.protocol === "kafka")
+            ? template?.signalTable
+              ? `${template.signalTable.sourceFile} · ${template.signalTable.signalCount} 个全量表信号（Kafka JSON 直发）`
+              : template?.profile === "pma8t-v08"
+                ? `${template.name} · 全量表信号（Kafka JSON 直发）`
+                : "导入全量信号表后直接按 JSON 发送至 Kafka"
+            : template
+              ? `${template.name} · ${template.fields.length} 个顶层字段`
+              : "尚未配置报文",
       icon: Braces,
       click: onPacket,
     },
@@ -279,20 +290,16 @@ export default function ProjectSettings({
                   </span>
                   <span>
                     <strong>{c.name || "未命名地址"}</strong>
-                    <small>
-                      {c.protocol === "websocket"
-                        ? c.websocketUrl
-                        : c.protocol === "tcp-server"
-                          ? `${c.localHost}:${c.localPort}`
-                          : `${c.host}:${c.port}`}
-                    </small>
+                    <small>{connectionaddressSummary(c)}</small>
                   </span>
                   <span className="protocol-tag">
                     {c.protocol === "websocket"
                       ? "WS"
-                      : c.protocol === "udp"
-                        ? "UDP"
-                        : "TCP"}
+                      : c.protocol === "kafka"
+                        ? "KAFKA"
+                        : c.protocol === "udp"
+                          ? "UDP"
+                          : "TCP"}
                   </span>
                 </button>
               ))}
@@ -346,7 +353,16 @@ export default function ProjectSettings({
                                   transmitFormat: "raw" as const,
                                   replies: [],
                                 }
-                              : {}),
+                              : value === "kafka"
+                                ? {
+                                    kafkaBrokers:
+                                      connection.kafkaBrokers ||
+                                      `${connection.host || "127.0.0.1"}:${connection.port && connection.port !== 9000 ? connection.port : 9092}`,
+                                    kafkaTopic: connection.kafkaTopic || "",
+                                    transmitFormat: "raw" as const,
+                                    replies: [],
+                                  }
+                                : {}),
                           })
                         }
                       >
@@ -357,7 +373,9 @@ export default function ProjectSettings({
                               ? "TCP 服务端"
                               : connection.protocol === "websocket"
                                 ? "WebSocket 客户端"
-                                : "UDP"}
+                                : connection.protocol === "kafka"
+                                  ? "Kafka 生产者"
+                                  : "UDP"}
                         </SelectTrigger>
                         <SelectContent>
                           <SelectItem value="tcp-client">TCP 客户端</SelectItem>
@@ -366,9 +384,51 @@ export default function ProjectSettings({
                           <SelectItem value="websocket">
                             WebSocket 客户端
                           </SelectItem>
+                          <SelectItem value="kafka">Kafka 生产者</SelectItem>
                         </SelectContent>
                       </Select>
                     </label>
+                    {connection.protocol === "kafka" && (
+                      <>
+                        <label className="col-span-full">
+                          Kafka 地址（Broker）
+                          <Input
+                            aria-label="Kafka 地址"
+                            value={connection.kafkaBrokers ?? ""}
+                            onChange={(e) =>
+                              updateConnection({ kafkaBrokers: e.target.value })
+                            }
+                            placeholder="127.0.0.1:9092（集群多节点用逗号分隔，如 10.0.0.1:9092, 10.0.0.2:9092）"
+                          />
+                        </label>
+                        <label>
+                          Kafka Topic
+                          <Input
+                            aria-label="Kafka Topic"
+                            value={connection.kafkaTopic ?? ""}
+                            onChange={(e) =>
+                              updateConnection({
+                                kafkaTopic: e.target.value.trim(),
+                              })
+                            }
+                            placeholder="例如：train-full-signals"
+                          />
+                        </label>
+                        <label>
+                          项目标识 p_id（可选）
+                          <Input
+                            aria-label="Kafka 项目标识"
+                            value={connection.kafkaProjectId ?? ""}
+                            onChange={(e) =>
+                              updateConnection({
+                                kafkaProjectId: e.target.value,
+                              })
+                            }
+                            placeholder="留空自动取全量表项目号（如 A8S）"
+                          />
+                        </label>
+                      </>
+                    )}
                     {connection.protocol === "websocket" && (
                       <label className="col-span-full">
                         WebSocket URL
@@ -386,36 +446,38 @@ export default function ProjectSettings({
                         </small>
                       </label>
                     )}
-                    {connection.protocol !== "websocket" && (
-                      <label>
-                        发送封装
-                        <Select
-                          value={connection.transmitFormat ?? "raw"}
-                          onValueChange={(value) =>
-                            updateConnection({
-                              transmitFormat:
-                                value as Connection["transmitFormat"],
-                            })
-                          }
-                        >
-                          <SelectTrigger
-                            aria-label="发送封装"
-                            className="w-full"
-                          >
-                            {(connection.transmitFormat ?? "raw") === "raw"
-                              ? "原始字节"
-                              : "NiFi · Base64 单行 + LF"}
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="raw">原始字节</SelectItem>
-                            <SelectItem value="base64-line">
-                              NiFi · Base64 单行 + LF
-                            </SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </label>
-                    )}
                     {connection.protocol !== "websocket" &&
+                      connection.protocol !== "kafka" && (
+                        <label>
+                          发送封装
+                          <Select
+                            value={connection.transmitFormat ?? "raw"}
+                            onValueChange={(value) =>
+                              updateConnection({
+                                transmitFormat:
+                                  value as Connection["transmitFormat"],
+                              })
+                            }
+                          >
+                            <SelectTrigger
+                              aria-label="发送封装"
+                              className="w-full"
+                            >
+                              {(connection.transmitFormat ?? "raw") === "raw"
+                                ? "原始字节"
+                                : "NiFi · Base64 单行 + LF"}
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="raw">原始字节</SelectItem>
+                              <SelectItem value="base64-line">
+                                NiFi · Base64 单行 + LF
+                              </SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </label>
+                      )}
+                    {connection.protocol !== "websocket" &&
+                      connection.protocol !== "kafka" &&
                       connection.protocol !== "tcp-server" && (
                         <>
                           <label>
@@ -446,41 +508,44 @@ export default function ProjectSettings({
                           </label>
                         </>
                       )}
-                    {connection.protocol !== "websocket" && (
-                      <>
-                        <label>
-                          本地绑定 IP
-                          <Input
-                            aria-label="本地绑定 IP"
-                            value={connection.localHost}
-                            onChange={(e) =>
-                              updateConnection({ localHost: e.target.value })
-                            }
-                          />
-                        </label>
-                        <label>
-                          {connection.protocol === "tcp-server"
-                            ? "监听端口"
-                            : "本地端口（0 为自动）"}
-                          <Input
-                            aria-label="本地端口"
-                            type="number"
-                            min="0"
-                            max="65535"
-                            value={connection.localPort}
-                            onChange={(e) =>
-                              updateConnection({
-                                localPort: Number(e.target.value),
-                              })
-                            }
-                          />
-                        </label>
-                      </>
-                    )}
+                    {connection.protocol !== "websocket" &&
+                      connection.protocol !== "kafka" && (
+                        <>
+                          <label>
+                            本地绑定 IP
+                            <Input
+                              aria-label="本地绑定 IP"
+                              value={connection.localHost}
+                              onChange={(e) =>
+                                updateConnection({ localHost: e.target.value })
+                              }
+                            />
+                          </label>
+                          <label>
+                            {connection.protocol === "tcp-server"
+                              ? "监听端口"
+                              : "本地端口（0 为自动）"}
+                            <Input
+                              aria-label="本地端口"
+                              type="number"
+                              min="0"
+                              max="65535"
+                              value={connection.localPort}
+                              onChange={(e) =>
+                                updateConnection({
+                                  localPort: Number(e.target.value),
+                                })
+                              }
+                            />
+                          </label>
+                        </>
+                      )}
                     <label>
                       {connection.protocol === "websocket"
                         ? "连接 / 写入 / 最后响应超时（毫秒）"
-                        : "连接 / 写入超时（毫秒）"}
+                        : connection.protocol === "kafka"
+                          ? "连接 / 发送确认超时（毫秒）"
+                          : "连接 / 写入超时（毫秒）"}
                       <Input
                         aria-label="连接超时"
                         type="number"
@@ -503,9 +568,17 @@ export default function ProjectSettings({
                       PMA8T 默认整帧 13944 B，封装后为 18593 B。
                     </p>
                   )}
+                  {connection.protocol === "kafka" && (
+                    <p className="help-text" role="status">
+                      发送用例选择此地址后，将按设定的发送间隔（如 500 ms）向
+                      Topic 直接发送全量表 JSON 数据（包含
+                      packKey、signals、time、train_id、p_id）；未勾选信号自动使用全量表默认值。
+                    </p>
+                  )}
                   <div className="row address-options">
                     {(connection.protocol === "tcp-client" ||
-                      connection.protocol === "websocket") && (
+                      connection.protocol === "websocket" ||
+                      connection.protocol === "kafka") && (
                       <label className="check-label">
                         <input
                           type="checkbox"
@@ -654,75 +727,76 @@ export default function ProjectSettings({
                       )}
                     </details>
                   )}
-                  {connection.protocol !== "websocket" && (
-                    <details className="address-advanced">
-                      <summary>
-                        自动回复规则（{connection.replies.length}）
-                      </summary>
-                      {connection.replies.map((rule, index) => (
-                        <div className="reply-rule" key={index}>
-                          <label>
-                            包含 HEX
-                            <Input
-                              value={rule.contains}
-                              onChange={(e) =>
+                  {connection.protocol !== "websocket" &&
+                    connection.protocol !== "kafka" && (
+                      <details className="address-advanced">
+                        <summary>
+                          自动回复规则（{connection.replies.length}）
+                        </summary>
+                        {connection.replies.map((rule, index) => (
+                          <div className="reply-rule" key={index}>
+                            <label>
+                              包含 HEX
+                              <Input
+                                value={rule.contains}
+                                onChange={(e) =>
+                                  updateConnection({
+                                    replies: connection.replies.map((r, i) =>
+                                      i === index
+                                        ? { ...r, contains: e.target.value }
+                                        : r,
+                                    ),
+                                  })
+                                }
+                              />
+                            </label>
+                            <label>
+                              回复 HEX
+                              <Input
+                                value={rule.reply}
+                                onChange={(e) =>
+                                  updateConnection({
+                                    replies: connection.replies.map((r, i) =>
+                                      i === index
+                                        ? { ...r, reply: e.target.value }
+                                        : r,
+                                    ),
+                                  })
+                                }
+                              />
+                            </label>
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label="移除回复规则"
+                              onClick={() =>
                                 updateConnection({
-                                  replies: connection.replies.map((r, i) =>
-                                    i === index
-                                      ? { ...r, contains: e.target.value }
-                                      : r,
+                                  replies: connection.replies.filter(
+                                    (_, i) => i !== index,
                                   ),
                                 })
                               }
-                            />
-                          </label>
-                          <label>
-                            回复 HEX
-                            <Input
-                              value={rule.reply}
-                              onChange={(e) =>
-                                updateConnection({
-                                  replies: connection.replies.map((r, i) =>
-                                    i === index
-                                      ? { ...r, reply: e.target.value }
-                                      : r,
-                                  ),
-                                })
-                              }
-                            />
-                          </label>
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label="移除回复规则"
-                            onClick={() =>
-                              updateConnection({
-                                replies: connection.replies.filter(
-                                  (_, i) => i !== index,
-                                ),
-                              })
-                            }
-                          >
-                            <Trash2 size={13} />
-                          </Button>
-                        </div>
-                      ))}
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() =>
-                          updateConnection({
-                            replies: [
-                              ...connection.replies,
-                              { contains: "AA", reply: "BB" },
-                            ],
-                          })
-                        }
-                      >
-                        添加回复规则
-                      </Button>
-                    </details>
-                  )}
+                            >
+                              <Trash2 size={13} />
+                            </Button>
+                          </div>
+                        ))}
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            updateConnection({
+                              replies: [
+                                ...connection.replies,
+                                { contains: "AA", reply: "BB" },
+                              ],
+                            })
+                          }
+                        >
+                          添加回复规则
+                        </Button>
+                      </details>
+                    )}
                   {connectionIssue(connection) && (
                     <p className="console-error">
                       {connectionIssue(connection)}
@@ -759,8 +833,8 @@ export default function ProjectSettings({
                 <Network size={42} />
                 <h2>每个目标，一份清晰的配置</h2>
                 <p>
-                  支持 TCP 客户端、TCP 服务端和
-                  UDP。添加后设置目标、端口和收发规则。
+                  支持 TCP 客户端、TCP 服务端、UDP、WebSocket 和
+                  Kafka。添加后设置目标、端口或 Topic 等规则。
                 </p>
               </section>
             )}

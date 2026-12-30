@@ -81,6 +81,8 @@ pub struct Options {
     pub project_filter: String,
     #[serde(default)]
     pub package_filter: String,
+    #[serde(default)]
+    pub full_table_mode: bool,
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -98,6 +100,8 @@ pub struct Signal {
     kind: String,
     offset: usize,
     bit: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    default_value: Option<String>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -283,7 +287,208 @@ fn location_conflicts(range: &Range<Data>, opts: &Options, rows: usize) -> Vec<L
     conflicts
 }
 
+fn is_dotted_version_or_ip(raw: &str) -> bool {
+    let s = raw.strip_prefix(['v', 'V']).unwrap_or(raw);
+    let parts: Vec<&str> = s.split('.').collect();
+    (2..=8).contains(&parts.len())
+        && parts.iter().all(|part| {
+            !part.is_empty() && part.len() <= 5 && part.bytes().all(|b| b.is_ascii_digit())
+        })
+}
+
+fn normalize_default_text(raw: &str, canonical_kind: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || matches!(
+            trimmed.to_ascii_lowercase().as_str(),
+            "spare"
+                | "reserved"
+                | "null"
+                | "none"
+                | "n/a"
+                | "na"
+                | "/"
+                | "-"
+                | "--"
+                | "tbd"
+                | "无"
+                | "空"
+                | "预留"
+                | "备用"
+                | "待定"
+        )
+    {
+        return "0".into();
+    }
+    if trimmed.eq_ignore_ascii_case("true") {
+        return "1".into();
+    }
+    if trimmed.eq_ignore_ascii_case("false") {
+        return "0".into();
+    }
+    if canonical_kind == "BOOLEAN1" {
+        return if matches!(trimmed, "1" | "1.0") || trimmed.eq_ignore_ascii_case("0x1") {
+            "1".into()
+        } else {
+            "0".into()
+        };
+    }
+    if trimmed.starts_with("0x") || trimmed.starts_with("0X") {
+        if let Ok(n) = packet::integer(trimmed) {
+            return n.to_string();
+        }
+    }
+    if canonical_kind == "STRING" {
+        return trimmed.to_string();
+    }
+    if trimmed.parse::<i128>().is_ok()
+        || trimmed.parse::<f64>().is_ok_and(f64::is_finite)
+        || is_dotted_version_or_ip(trimmed)
+    {
+        return trimmed.to_string();
+    }
+    "0".into()
+}
+
+fn parse_full_table(range: &Range<Data>, opts: &Options) -> Result<Report, String> {
+    let (rows, cols) = dimensions(range)?;
+    if opts.header_row == 0
+        || opts.header_row >= rows
+        || opts.base_offset > packet::MAX_PACKET
+        || !["be", "le"].contains(&opts.endian.as_str())
+    {
+        return Err("表头行、载荷基准或字节序配置无效".into());
+    }
+    if !opts.columns.contains_key("id") {
+        return Err("请映射必填列：id".into());
+    }
+    if opts.columns.values().any(|&c| c >= cols) {
+        return Err("映射列超出工作表范围".into());
+    }
+    if !opts.project_filter.is_empty() && !opts.columns.contains_key("project") {
+        return Err("请先映射项目号列".into());
+    }
+    if !opts.package_filter.is_empty() && !opts.columns.contains_key("package") {
+        return Err("请先映射包 ID 列".into());
+    }
+    let mut result = Report {
+        signals: vec![],
+        default_payload_hex: "00".into(),
+        payload_length: 1,
+        warnings: vec![],
+        warning_count: 0,
+        bit_offset_warnings: vec![],
+        errors: vec![],
+        error_count: 0,
+        skipped_rows: 0,
+        location_conflicts: vec![],
+        default_value_conflicts: vec![],
+    };
+    let mut id_index: HashMap<String, usize> = HashMap::new();
+    for r in opts.header_row..rows {
+        let get = |key: &str| mapped_cell(range, opts, r, key);
+        if filtered_out(range, opts, r) {
+            result.skipped_rows += 1;
+            continue;
+        }
+        let id = get("id");
+        let raw_kind = get("kind");
+        let raw_offset = get("offset");
+        if id.is_empty() && raw_kind.is_empty() && raw_offset.is_empty() {
+            result.skipped_rows += 1;
+            continue;
+        }
+        let parsed = (|| {
+            if id.is_empty() || id.len() > 128 {
+                return Err("信号 ID 为空或过长".to_string());
+            }
+            if let Some(Data::Float(n)) = range.get_value((r as u32, opts.columns["id"] as u32)) {
+                if n.abs() > 9_007_199_254_740_991.0 {
+                    return Err("数值型 VID 超出精确范围，请在 Excel 中将 VID 保存为文本".into());
+                }
+            }
+            let canonical = kind(&raw_kind)
+                .map(|(canonical, _, _)| canonical)
+                .unwrap_or("STRING");
+            let offset = position(&raw_offset)
+                .ok()
+                .and_then(|addr| {
+                    if opts.relative_offsets {
+                        addr.checked_add(opts.base_offset)
+                    } else if addr >= opts.base_offset {
+                        Some(addr)
+                    } else {
+                        None
+                    }
+                })
+                .filter(|&off| off <= packet::MAX_PACKET)
+                .unwrap_or(opts.base_offset);
+            let bit = if canonical == "BOOLEAN1" && !get("bit").is_empty() {
+                position(&get("bit")).ok().filter(|&b| b <= 7).unwrap_or(0) as u8
+            } else {
+                0
+            };
+            let raw_default = get("default");
+            let default_text = normalize_default_text(&raw_default, canonical);
+            Ok::<_, String>(Signal {
+                package_id: get("package"),
+                project_code: get("project"),
+                id: id.clone(),
+                row: r + 1,
+                system: get("system"),
+                car: get("car"),
+                port: get("port"),
+                name: if get("name").is_empty() {
+                    id.clone()
+                } else {
+                    get("name")
+                },
+                description: get("description"),
+                note: get("note"),
+                kind: canonical.into(),
+                offset,
+                bit,
+                default_value: Some(default_text),
+            })
+        })();
+        match parsed {
+            Ok(signal) => {
+                if let Some(&existing) = id_index.get(&signal.id) {
+                    issue(
+                        &mut result.warnings,
+                        &mut result.warning_count,
+                        format!(
+                            "第{}行 VID {} 与第{}行重复，全量表模式已保留首次定义",
+                            r + 1,
+                            signal.id,
+                            result.signals[existing].row
+                        ),
+                    );
+                } else {
+                    if result.signals.len() >= 30000 {
+                        return Err("单份点表最多30000个信号".into());
+                    }
+                    id_index.insert(signal.id.clone(), result.signals.len());
+                    result.signals.push(signal);
+                }
+            }
+            Err(error) => issue(
+                &mut result.errors,
+                &mut result.error_count,
+                format!("第{}行：{error}", r + 1),
+            ),
+        }
+    }
+    if result.signals.is_empty() && result.error_count == 0 {
+        return Err("未发现有效信号，请检查工作表、表头行、列映射和筛选条件".into());
+    }
+    Ok(result)
+}
+
 fn parse(range: &Range<Data>, opts: &Options) -> Result<Report, String> {
+    if opts.full_table_mode {
+        return parse_full_table(range, opts);
+    }
     let (rows, cols) = dimensions(range)?;
     if opts.header_row == 0
         || opts.header_row >= rows
@@ -451,6 +656,7 @@ fn parse(range: &Range<Data>, opts: &Options) -> Result<Report, String> {
                 kind: canonical.into(),
                 offset: relative + opts.base_offset,
                 bit: bit as u8,
+                default_value: Some(normalize_default_text(&raw_default, canonical)),
             });
             Ok::<_, String>(())
         })();
@@ -652,6 +858,7 @@ fn parse_decode_catalog(
                 kind: canonical.into(),
                 offset,
                 bit: bit as u8,
+                default_value: Some(normalize_default_text(&get("default"), canonical)),
             })
         })();
         match parsed {
@@ -690,6 +897,50 @@ pub async fn import_decode_catalog(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn full_table_mode_preserves_multi_package_vids_string_defaults_and_deduplicates_aliases() {
+        let rows = range(&[
+            &[
+                "id", "type", "offset", "bit", "default", "package", "project",
+            ],
+            &["30000811050", "BOOL", "35", "0", "Spare", "1", "PMA8S"],
+            &["30000404610", "FLOAT", "35", "0", "0.00", "2", "PMA8S"],
+            &[
+                "30001201760",
+                "UNSIGNED32",
+                "35",
+                "0",
+                "3.0.1.10",
+                "12",
+                "PMA8S",
+            ],
+            &[
+                "30001201880",
+                "VARCHAR",
+                "",
+                "",
+                "166.236.211.154",
+                "12",
+                "PMA8S",
+            ],
+            &["30000811050", "BOOL", "35", "0", "1", "2", "PMA8S"],
+        ]);
+        let mut opts = options();
+        opts.columns.insert("project".into(), 6);
+        opts.full_table_mode = true;
+        let report = parse(&rows, &opts).unwrap();
+        assert_eq!(report.error_count, 0);
+        assert_eq!(report.warning_count, 1);
+        assert_eq!(report.signals.len(), 4);
+        assert_eq!(report.signals[0].default_value.as_deref(), Some("0"));
+        assert_eq!(report.signals[1].default_value.as_deref(), Some("0.00"));
+        assert_eq!(report.signals[2].default_value.as_deref(), Some("3.0.1.10"));
+        assert_eq!(report.signals[3].kind, "STRING");
+        assert_eq!(
+            report.signals[3].default_value.as_deref(),
+            Some("166.236.211.154")
+        );
+    }
     #[test]
     fn decode_catalog_preserves_packages_projects_aliases_without_default_conflicts() {
         let rows = range(&[
@@ -868,6 +1119,7 @@ mod tests {
             fallback_defaults: false,
             project_filter: String::new(),
             package_filter: String::new(),
+            full_table_mode: false,
         }
     }
     fn range(rows: &[&[&str]]) -> Range<Data> {

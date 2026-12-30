@@ -28,12 +28,14 @@ export default function SignalTableImport({
   project,
   definitions,
   locked,
+  defaultFullTable = false,
   onApply,
 }: {
   template: Template;
   project: Project;
   definitions: CaseSignal[];
   locked: boolean;
+  defaultFullTable?: boolean;
   onApply: (table: PointTable) => Promise<void>;
 }) {
   const input = useRef<HTMLInputElement>(null),
@@ -57,7 +59,10 @@ export default function SignalTableImport({
       ),
     ),
     [projectFilter, setProjectFilter] = useState(""),
-    [packageFilter, setPackageFilter] = useState("");
+    [packageFilter, setPackageFilter] = useState(""),
+    [fullTableMode, setFullTableMode] = useState(
+      template.signalTable?.fullTable ?? defaultFullTable,
+    );
   const [fieldId, setFieldId] = useState(
     template.signalTable?.fieldId ??
       (template.fields.some((f) => f.id === "payload" && f.kind === "hex")
@@ -73,7 +78,12 @@ export default function SignalTableImport({
       { length: current?.columns ?? 0 },
       (_, i) => current?.preview[header - 1]?.[i] ?? "",
     );
-  const missingColumns = requiredColumns.filter((key) => columns[key] == null);
+  const activeRequiredColumns: ColumnKey[] = fullTableMode
+    ? ["id"]
+    : requiredColumns;
+  const missingColumns = activeRequiredColumns.filter(
+    (key) => columns[key] == null,
+  );
   const validHeader =
     Number.isInteger(header) &&
     header >= 1 &&
@@ -140,6 +150,7 @@ export default function SignalTableImport({
             fallbackDefaults: true,
             projectFilter,
             packageFilter,
+            fullTableMode,
           },
         }),
       );
@@ -149,6 +160,9 @@ export default function SignalTableImport({
       setBusy(false);
     }
   }
+  const detectedProjectCode =
+    report?.signals.find((s) => s.projectCode?.trim())?.projectCode?.trim() ||
+    undefined;
   const table: PointTable | null = report
     ? {
         source: {
@@ -161,6 +175,8 @@ export default function SignalTableImport({
           signalCount: report.signals.length,
           sourceFile: file,
           sheet,
+          ...(fullTableMode ? { fullTable: true } : {}),
+          ...(detectedProjectCode ? { projectCode: detectedProjectCode } : {}),
         },
         signals: report.signals,
         defaultPayloadHex: report.defaultPayloadHex,
@@ -178,9 +194,34 @@ export default function SignalTableImport({
             <h2>项目 Excel 点表</h2>
             <p>
               {template.signalTable
-                ? `${template.signalTable.sourceFile} · ${template.signalTable.sheet} · ${template.signalTable.signalCount} 个信号`
-                : "请先上传 Excel 信号表，再选择 Sheet 并映射列。导入后可配置报文头和校验。"}
+                ? `${template.signalTable.sourceFile} · ${template.signalTable.sheet} · ${template.signalTable.signalCount} 个信号${template.signalTable.fullTable ? "（多包全量表 · Kafka JSON）" : ""}`
+                : "请先上传 Excel 信号表，再选择 Sheet 并映射列。支持单包字节组包与多包全量表 Kafka JSON 发送。"}
             </p>
+            <label className="col-span-full">
+              导入用途
+              <Select
+                disabled={busy || locked}
+                value={fullTableMode ? "full" : "binary"}
+                onValueChange={(value) => {
+                  setFullTableMode(value === "full");
+                  invalidate();
+                }}
+              >
+                <SelectTrigger aria-label="点表导入用途" className="w-full">
+                  {fullTableMode
+                    ? "多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）"
+                    : "单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）"}
+                </SelectTrigger>
+                <SelectContent position="popper" align="start">
+                  <SelectItem value="binary">
+                    单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）
+                  </SelectItem>
+                  <SelectItem value="full">
+                    多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </label>
           </div>
         </div>
         <Button
@@ -268,6 +309,31 @@ export default function SignalTableImport({
                 }}
               />
             </label>
+            <label className="col-span-full">
+              导入用途
+              <Select
+                disabled={busy || locked}
+                value={fullTableMode ? "full" : "binary"}
+                onValueChange={(value) => {
+                  setFullTableMode(value === "full");
+                  invalidate();
+                }}
+              >
+                <SelectTrigger aria-label="点表导入用途" className="w-full">
+                  {fullTableMode
+                    ? "多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）"
+                    : "单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）"}
+                </SelectTrigger>
+                <SelectContent position="popper" align="start">
+                  <SelectItem value="binary">
+                    单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）
+                  </SelectItem>
+                  <SelectItem value="full">
+                    多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </label>
           </div>
           {!validHeader && (
             <p className="console-error" role="alert">
@@ -306,13 +372,39 @@ export default function SignalTableImport({
                   ))}
                 </tbody>
               </table>
+              <label className="col-span-full">
+                导入用途
+                <Select
+                  disabled={busy || locked}
+                  value={fullTableMode ? "full" : "binary"}
+                  onValueChange={(value) => {
+                    setFullTableMode(value === "full");
+                    invalidate();
+                  }}
+                >
+                  <SelectTrigger aria-label="点表导入用途" className="w-full">
+                    {fullTableMode
+                      ? "多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）"
+                      : "单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）"}
+                  </SelectTrigger>
+                  <SelectContent position="popper" align="start">
+                    <SelectItem value="binary">
+                      单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）
+                    </SelectItem>
+                    <SelectItem value="full">
+                      多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </label>
             </div>
           )}
           <details open>
             <summary>2. 映射 Excel 列到信号字段（* 必填）</summary>
             <p className="help-text">
-              已按表头自动匹配，可逐项修改。包 ID
-              必须映射；位偏移未映射或为空时按 0 校验。
+              {fullTableMode
+                ? "已按表头自动匹配。全量表模式仅需映射信号 VID，建议同时映射默认值、项目号、包 ID、信号名称、数据类型和子系统。"
+                : "已按表头自动匹配，可逐项修改。包 ID 必须映射；位偏移未映射或为空时按 0 校验。"}
             </p>
             <div className="point-preview point-column-mapping">
               <table>
@@ -349,7 +441,7 @@ export default function SignalTableImport({
                             className="w-full"
                             aria-label={`映射${columnLabels[key]}`}
                             aria-invalid={
-                              requiredColumns.includes(key) &&
+                              activeRequiredColumns.includes(key) &&
                               columns[key] == null
                             }
                           >
@@ -381,6 +473,31 @@ export default function SignalTableImport({
                   ))}
                 </tbody>
               </table>
+              <label className="col-span-full">
+                导入用途
+                <Select
+                  disabled={busy || locked}
+                  value={fullTableMode ? "full" : "binary"}
+                  onValueChange={(value) => {
+                    setFullTableMode(value === "full");
+                    invalidate();
+                  }}
+                >
+                  <SelectTrigger aria-label="点表导入用途" className="w-full">
+                    {fullTableMode
+                      ? "多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）"
+                      : "单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）"}
+                  </SelectTrigger>
+                  <SelectContent position="popper" align="start">
+                    <SelectItem value="binary">
+                      单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）
+                    </SelectItem>
+                    <SelectItem value="full">
+                      多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </label>
             </div>
             {!!missingColumns.length && (
               <p className="console-error">
@@ -503,6 +620,31 @@ export default function SignalTableImport({
                   onChange={(e) => setPackageFilter(e.target.value)}
                 />
               </label>
+              <label className="col-span-full">
+                导入用途
+                <Select
+                  disabled={busy || locked}
+                  value={fullTableMode ? "full" : "binary"}
+                  onValueChange={(value) => {
+                    setFullTableMode(value === "full");
+                    invalidate();
+                  }}
+                >
+                  <SelectTrigger aria-label="点表导入用途" className="w-full">
+                    {fullTableMode
+                      ? "多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）"
+                      : "单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）"}
+                  </SelectTrigger>
+                  <SelectContent position="popper" align="start">
+                    <SelectItem value="binary">
+                      单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）
+                    </SelectItem>
+                    <SelectItem value="full">
+                      多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </label>
             </div>
             <p className="help-text">
               默认值不计为导入错误：空白、格式不符或超出类型范围的默认值自动按 0
@@ -530,8 +672,11 @@ export default function SignalTableImport({
         <div className="point-import-report">
           <h3>4. 检查结果与应用</h3>
           <p>
-            {report.signals.length} 个信号 · {report.payloadLength} 字节载荷 ·
-            跳过 {report.skippedRows} 行 · {report.warningCount} 条提示 ·{" "}
+            {report.signals.length} 个信号
+            {fullTableMode
+              ? "（多包全量表 · Kafka JSON）"
+              : ` · ${report.payloadLength} 字节载荷`}{" "}
+            · 跳过 {report.skippedRows} 行 · {report.warningCount} 条提示 ·{" "}
             {report.errorCount} 个错误
           </p>
           <SignalBitOffsetWarnings
@@ -598,6 +743,31 @@ export default function SignalTableImport({
                 ))}
               </tbody>
             </table>
+            <label className="col-span-full">
+              导入用途
+              <Select
+                disabled={busy || locked}
+                value={fullTableMode ? "full" : "binary"}
+                onValueChange={(value) => {
+                  setFullTableMode(value === "full");
+                  invalidate();
+                }}
+              >
+                <SelectTrigger aria-label="点表导入用途" className="w-full">
+                  {fullTableMode
+                    ? "多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）"
+                    : "单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）"}
+                </SelectTrigger>
+                <SelectContent position="popper" align="start">
+                  <SelectItem value="binary">
+                    单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）
+                  </SelectItem>
+                  <SelectItem value="full">
+                    多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </label>
           </div>
           <Button
             disabled={
