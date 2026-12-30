@@ -1,3 +1,4 @@
+import { kafkaPassword, setKafkaPassword } from "./kafkaCredentials";
 import { useState } from "react";
 import ProjectDeleteButton from "./ProjectDeleteButton";
 import type { Dispatch, SetStateAction } from "react";
@@ -28,6 +29,7 @@ import {
   SelectContent,
   SelectItem,
   SelectTrigger,
+  SelectValue,
 } from "@/components/ui/select";
 
 export type SettingsPage = "project" | "connections" | "review";
@@ -401,6 +403,66 @@ export default function ProjectSettings({
                             placeholder="127.0.0.1:9092（集群多节点用逗号分隔，如 10.0.0.1:9092, 10.0.0.2:9092）"
                           />
                         </label>
+                        <label>
+                          认证方式
+                          <Select
+                            value={
+                              connection.kafkaSecurityProtocol ?? "PLAINTEXT"
+                            }
+                            onValueChange={(v) => {
+                              setKafkaPassword(connection, "");
+                              updateConnection({
+                                kafkaSecurityProtocol:
+                                  v as Connection["kafkaSecurityProtocol"],
+                              });
+                            }}
+                          >
+                            <SelectTrigger aria-label="Kafka 认证方式">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="PLAINTEXT">
+                                无需认证（PLAINTEXT）
+                              </SelectItem>
+                              <SelectItem value="SASL_PLAINTEXT">
+                                用户名和密码（SASL_PLAINTEXT / PLAIN）
+                              </SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </label>
+                        {connection.kafkaSecurityProtocol ===
+                          "SASL_PLAINTEXT" && (
+                          <>
+                            <label>
+                              Kafka 用户名
+                              <Input
+                                autoComplete="off"
+                                value={connection.kafkaUsername ?? ""}
+                                onChange={(e) => {
+                                  setKafkaPassword(connection, "");
+                                  updateConnection({
+                                    kafkaUsername: e.target.value,
+                                  });
+                                }}
+                              />
+                            </label>
+                            <label>
+                              Kafka 密码
+                              <Input
+                                type="password"
+                                autoComplete="new-password"
+                                value={kafkaPassword(connection)}
+                                onChange={(e) => {
+                                  setKafkaPassword(connection, e.target.value);
+                                  updateConnection({});
+                                }}
+                              />
+                              <small>
+                                密码仅在本次打开应用期间有效。此模式通过明文连接认证。
+                              </small>
+                            </label>
+                          </>
+                        )}
                         <label>
                           Kafka Topic
                           <Input

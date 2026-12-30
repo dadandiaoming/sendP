@@ -1,5 +1,6 @@
 mod framing;
 mod generator;
+mod kafka_sender;
 mod network;
 mod nifi_import;
 mod packet;

@@ -1,3 +1,4 @@
+use crate::kafka_sender::{KafkaSender, SecurityProtocol};
 use crate::{
     framing::Framing,
     packet::{self, BuildRequest, MAX_PACKET},
@@ -51,7 +52,7 @@ pub struct ReplyRule {
     pub contains: String,
     pub reply: String,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionConfig {
     pub id: String,
@@ -64,6 +65,12 @@ pub struct ConnectionConfig {
     pub kafka_brokers: String,
     #[serde(default)]
     pub kafka_topic: String,
+    #[serde(default)]
+    pub kafka_security_protocol: SecurityProtocol,
+    #[serde(default)]
+    pub kafka_username: String,
+    #[serde(default, skip_serializing)]
+    pub kafka_password: String,
     pub port: u16,
     pub local_host: String,
     pub local_port: u16,
@@ -83,7 +90,7 @@ pub struct Session {
     writers: Writers,
     udp: RwLock<Option<Arc<UdpSocket>>>,
     websocket: Mutex<Option<WsWriter>>,
-    kafka: Arc<std::sync::Mutex<Option<kafka::producer::Producer>>>,
+    kafka: std::sync::Mutex<Option<KafkaSender>>,
     tx: AtomicU64,
     rx: AtomicU64,
     tx_bytes: AtomicU64,
@@ -291,30 +298,19 @@ async fn write_wire(
         }
         serde_json::from_slice::<serde_json::Value>(bytes)
             .map_err(|e| format!("Kafka JSON 无效：{e}"))?;
-        let producer = s.kafka.clone();
-        let topic = s.config.kafka_topic.clone();
-        let content = bytes.to_vec();
+        let producer = s
+            .kafka
+            .lock()
+            .map_err(|_| "Kafka 连接无效")?
+            .clone()
+            .ok_or("Kafka 连接未就绪")?;
         let sending = tokio::time::timeout(
             Duration::from_millis(s.config.timeout_ms),
-            tokio::task::spawn_blocking(move || {
-                producer
-                    .lock()
-                    .map_err(|_| "Kafka 连接无效".to_string())?
-                    .as_mut()
-                    .ok_or_else(|| "Kafka 连接未就绪".to_string())?
-                    .send(&kafka::producer::Record::from_value(
-                        &topic,
-                        content.as_slice(),
-                    ))
-                    .map_err(|e| format!("Kafka 发送失败：{e}"))
-            }),
+            producer.send(s.config.kafka_topic.clone(), bytes.to_vec()),
         );
         tokio::select! {
             _ = s.cancel.cancelled() => return Err("连接已关闭".into()),
-            r = sending => {
-                r.map_err(|_| "Kafka 确认超时，投递结果未知".to_string())?
-                    .map_err(|e| e.to_string())??;
-            }
+            r = sending => r.map_err(|_|"Kafka 确认超时，投递结果未知".to_string())??,
         }
         emit_with_spans(
             app,
@@ -681,6 +677,14 @@ async fn open_session(
     if config.protocol == "kafka" {
         parse_kafka_brokers(&config)?;
         validate_kafka_topic(&config.kafka_topic)?;
+        if config.kafka_security_protocol == SecurityProtocol::SaslPlaintext
+            && (config.kafka_username.trim().is_empty()
+                || config.kafka_password.is_empty()
+                || config.kafka_username.contains('\0')
+                || config.kafka_password.contains('\0'))
+        {
+            return Err("SASL/PLAIN 需要有效的 Kafka 用户名和密码".into());
+        }
         if config.transmit_format != TransmitFormat::Raw {
             return Err("Kafka 不使用 Base64 单行封装".into());
         }
@@ -740,23 +744,13 @@ async fn open_session(
                             "正在连接 Kafka",
                             vec![],
                         );
-                        let hosts = brokers.clone();
                         let connecting = tokio::time::timeout(
                             timeout,
-                            tokio::task::spawn_blocking(move || {
-                                kafka::producer::Producer::from_hosts(hosts)
-                                    .with_required_acks(kafka::producer::RequiredAcks::One)
-                                    .with_ack_timeout(timeout)
-                                    .create()
-                                    .map_err(|e| format!("Kafka 连接失败：{e}"))
-                            }),
+                            KafkaSender::connect(brokers.clone(), &config),
                         );
                         let result = tokio::select! {
                             _ = s.cancel.cancelled() => break,
-                            r = connecting => r
-                                .map_err(|_| "Kafka 连接超时".to_string())
-                                .and_then(|inner| inner.map_err(|e| e.to_string()))
-                                .and_then(|inner| inner),
+                            r = connecting => r.map_err(|_|"Kafka 连接超时".to_string()).and_then(|inner|inner),
                         };
                         match result {
                             Ok(producer) => {
@@ -1505,6 +1499,27 @@ mod tests {
         server.await.unwrap();
         assert!(session.websocket.lock().await.is_none());
     }
+    #[tokio::test]
+    #[ignore = "requires a local SASL/PLAIN test broker"]
+    async fn kafka_plain_login_and_delivery() {
+        let addr = std::env::var("SENDP_TEST_KAFKA_BROKER").unwrap();
+        let mut config = make_session("kafka", "localhost".into(), 9092)
+            .config
+            .clone();
+        config.kafka_security_protocol = SecurityProtocol::SaslPlaintext;
+        config.kafka_topic = "sendp-auth-test".into();
+        config.kafka_username = "sendp-test".into();
+        config.kafka_password = "incorrect".into();
+        assert!(KafkaSender::connect(vec![addr.clone()], &config)
+            .await
+            .is_err());
+        config.kafka_password = "local-test-only".into();
+        let sender = KafkaSender::connect(vec![addr], &config).await.unwrap();
+        sender
+            .send(config.kafka_topic, br#"{"test":"sasl"}"#.to_vec())
+            .await
+            .unwrap();
+    }
     fn make_session(protocol: &str, host: String, port: u16) -> Arc<Session> {
         Arc::new(Session {
             config: ConnectionConfig {
@@ -1515,6 +1530,9 @@ mod tests {
                 websocket_url: String::new(),
                 kafka_brokers: String::new(),
                 kafka_topic: String::new(),
+                kafka_security_protocol: Default::default(),
+                kafka_username: String::new(),
+                kafka_password: String::new(),
                 port,
                 local_host: "127.0.0.1".into(),
                 local_port: 0,

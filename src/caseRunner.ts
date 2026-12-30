@@ -1,3 +1,4 @@
+import { kafkaPassword } from "./kafkaCredentials";
 import type {
   Connection,
   NetworkEvent,
@@ -384,7 +385,13 @@ export class CaseRunner {
         }
       });
       await this.invoke("open_connection", {
-        config: { ...run.connection, id: run.id },
+        config: {
+          ...run.connection,
+          id: run.id,
+          ...(connection.protocol === "kafka" && connection.kafkaSecurityProtocol === "SASL_PLAINTEXT"
+            ? { kafkaPassword: kafkaPassword(connection) }
+            : {}),
+        },
         ...(timing.notBefore !== undefined
           ? { notBefore: timing.notBefore }
           : {}),

@@ -1,3 +1,4 @@
+import { kafkaPassword } from "./kafkaCredentials";
 import { newProject } from "./projectModel";
 import type { Project } from "./projectModel";
 import {
@@ -300,6 +301,10 @@ export function connectionIssue(c: Connection): string {
   if (c.protocol === "kafka") {
     const brokerCheck = parseKafkaBrokerList(c);
     if (brokerCheck.error) return brokerCheck.error;
+    if (c.kafkaSecurityProtocol === "SASL_PLAINTEXT") {
+      if (!c.kafkaUsername?.trim()) return "请输入 Kafka 用户名";
+      if (!kafkaPassword(c)) return "请输入本次会话的 Kafka 密码";
+    }
     const topicError = kafkaTopicIssue(c.kafkaTopic);
     if (topicError) return topicError;
     if (c.kafkaProjectId && c.kafkaProjectId.length > 64)

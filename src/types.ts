@@ -59,6 +59,8 @@ export type Connection = {
   websocketUrl?: string;
   kafkaBrokers?: string;
   kafkaTopic?: string;
+  kafkaSecurityProtocol?: "PLAINTEXT" | "SASL_PLAINTEXT";
+  kafkaUsername?: string;
   kafkaProjectId?: string;
   host: string;
   port: number;
@@ -444,6 +446,8 @@ export function validateWorkspace(
       ) ||
       (c.websocketUrl !== undefined && typeof c.websocketUrl !== "string") ||
       (c.kafkaBrokers !== undefined && typeof c.kafkaBrokers !== "string") ||
+      (c.kafkaUsername !== undefined && typeof c.kafkaUsername !== "string") ||
+      (c.kafkaSecurityProtocol !== undefined && !["PLAINTEXT","SASL_PLAINTEXT"].includes(String(c.kafkaSecurityProtocol))) ||
       (c.kafkaTopic !== undefined && typeof c.kafkaTopic !== "string") ||
       (c.kafkaProjectId !== undefined &&
         typeof c.kafkaProjectId !== "string") ||
