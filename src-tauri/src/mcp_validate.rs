@@ -136,10 +136,7 @@ impl CatalogContext {
     }
 }
 
-pub fn catalog_for_project(
-    workspace: &Value,
-    project: &Value,
-) -> Result<CatalogContext, String> {
+pub fn catalog_for_project(workspace: &Value, project: &Value) -> Result<CatalogContext, String> {
     let template_id = project
         .get("templateId")
         .and_then(Value::as_str)
@@ -203,7 +200,9 @@ fn valid_variables(value: &Value) -> Result<(), String> {
             || key.contains('\n')
             || ["seq", "timestamp", "random"].contains(&key.as_str())
         {
-            return Err(format!("变量名无效：{key}（不能覆盖内置 seq、timestamp、random）。"));
+            return Err(format!(
+                "变量名无效：{key}（不能覆盖内置 seq、timestamp、random）。"
+            ));
         }
         let text = value
             .as_str()
@@ -229,8 +228,8 @@ fn valid_generators(
             return Err(format!("动态信号 {key} 必须先勾选并存在于 signals 中。"));
         }
         let signal = catalog.get(key)?;
-        let kind = numeric_kind(signal)
-            .ok_or_else(|| format!("动态生成仅支持数值或布尔信号：{key}"))?;
+        let kind =
+            numeric_kind(signal).ok_or_else(|| format!("动态生成仅支持数值或布尔信号：{key}"))?;
         let rule = object(rule).map_err(|_| format!("信号 {key} 的动态规则必须是对象。"))?;
         match rule.get("mode").and_then(Value::as_str) {
             Some("random") => {
@@ -284,6 +283,16 @@ fn train_numbers(fleet: &Value) -> Result<Vec<String>, String> {
             return Err("fleet.fieldId 必须是非空字符串。".into());
         }
     }
+    if let Some(values) = map.get("kafkaPartitions") {
+        for (train, partition) in object(values)? {
+            if train.len() != 4
+                || !train.bytes().all(|c| c.is_ascii_digit())
+                || !partition.as_u64().is_some_and(|n| n <= i32::MAX as u64)
+            {
+                return Err("Kafka 分区需要四位车号和非负 32 位有符号整数".into());
+            }
+        }
+    }
     let stagger = map
         .get("staggerMs")
         .and_then(Value::as_i64)
@@ -317,8 +326,7 @@ fn train_numbers(fleet: &Value) -> Result<Vec<String>, String> {
             if s.is_empty() || s.len() > 4 || !s.chars().all(|c| c.is_ascii_digit()) {
                 return Err("请输入 1–4 位车号，用逗号分隔或填写范围，如 0001-0030。".into());
             }
-            s.parse::<u32>()
-                .map_err(|_| "车号超出范围。".to_string())
+            s.parse::<u32>().map_err(|_| "车号超出范围。".to_string())
         };
         let start = parse(start_text)?;
         let end = parse(end_text)?;
@@ -424,7 +432,10 @@ fn validate_scenario(
             .and_then(Value::as_str)
             .unwrap_or("");
         if transition != "step" && transition != "linear" {
-            return Err(format!("阶段 {} 变化方式必须为 step 或 linear。", index + 1));
+            return Err(format!(
+                "阶段 {} 变化方式必须为 step 或 linear。",
+                index + 1
+            ));
         }
         if index == 0 && transition != "step" {
             return Err("故障场景首阶段的变化方式应为 step。".into());
@@ -467,8 +478,8 @@ fn validate_scenario(
             return Err(format!("场景信号 {key} 不能同时设置 generators 规则。"));
         }
         let signal = catalog.get(key)?;
-        let kind = numeric_kind(signal)
-            .ok_or_else(|| format!("场景信号 {key} 必须是数值或布尔信号。"))?;
+        let kind =
+            numeric_kind(signal).ok_or_else(|| format!("场景信号 {key} 必须是数值或布尔信号。"))?;
         let values = values
             .as_array()
             .ok_or_else(|| format!("场景信号 {key} 的阶段值必须是字符串数组。"))?;
@@ -480,7 +491,9 @@ fn validate_scenario(
                 .as_str()
                 .ok_or_else(|| format!("场景信号 {key} 的阶段值必须是字符串。"))?;
             if value.trim().is_empty() || value.len() > 128 {
-                return Err(format!("场景信号 {key} 的阶段值不能为空且不超过 128 字符。"));
+                return Err(format!(
+                    "场景信号 {key} 的阶段值不能为空且不超过 128 字符。"
+                ));
             }
             validate_numeric_value(kind, value.trim())
                 .map_err(|e| format!("场景信号 {key} 的阶段值无效：{e}"))?;
@@ -578,8 +591,7 @@ pub fn validate_case(
             let train = train
                 .as_str()
                 .ok_or_else(|| "trainNumber 必须是字符串。".to_string())?;
-            if !train.is_empty()
-                && (train.len() > 4 || !train.chars().all(|c| c.is_ascii_digit()))
+            if !train.is_empty() && (train.len() > 4 || !train.chars().all(|c| c.is_ascii_digit()))
             {
                 return Err("列车编号须为 1–4 位数字。".into());
             }
@@ -605,12 +617,13 @@ pub fn validate_case(
         if text.len() > 1_048_576 {
             return Err("JSON 消息不能超过 1 MiB。".into());
         }
-        serde_json::from_str::<Value>(text)
-            .map_err(|e| format!("JSON 格式错误：{e}"))?;
+        serde_json::from_str::<Value>(text).map_err(|e| format!("JSON 格式错误：{e}"))?;
         if map.get("fleet").map(|v| !v.is_null()).unwrap_or(false)
             || map.get("scenario").map(|v| !v.is_null()).unwrap_or(false)
         {
-            return Err("多列车和故障场景需要使用报文结构 / 信号模式，不能与 JSON 消息同时使用。".into());
+            return Err(
+                "多列车和故障场景需要使用报文结构 / 信号模式，不能与 JSON 消息同时使用。".into(),
+            );
         }
     }
     for (key, value) in signals {

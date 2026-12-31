@@ -3,7 +3,12 @@ import type { Connection, Field } from "./types";
 import { numericKind } from "./signalGenerators";
 import type { TimelineRule } from "./signalGenerators";
 
-export type Fleet = { numbers: string; staggerMs: number; fieldId?: string };
+export type Fleet = {
+  numbers: string;
+  staggerMs: number;
+  fieldId?: string;
+  kafkaPartitions?: Record<string, number>;
+};
 export type CaseSchedule = {
   start: string;
   end?: string;
@@ -65,6 +70,21 @@ export function trainList(fleet: Fleet): string[] {
   if (numbers.size < 2) throw new Error("批量模拟至少需要两列车。");
   if (!integer(fleet.staggerMs, 0, 60000))
     throw new Error("错峰间隔须为 0–60000 毫秒的整数。");
+  const partitions = fleet.kafkaPartitions;
+  if (partitions !== undefined) {
+    if (
+      !partitions ||
+      typeof partitions !== "object" ||
+      Array.isArray(partitions)
+    )
+      throw new Error("多车 Kafka 分区配置无效。");
+    for (const [train, partition] of Object.entries(partitions)) {
+      if (!/^\d{4}$/.test(train) || !integer(partition, 0, 2147483647))
+        throw new Error(
+          "车号须为四位数字，Kafka 分区须为 0 至 2147483647 的整数。",
+        );
+    }
+  }
   return [...numbers];
 }
 
@@ -99,7 +119,14 @@ export function validateFleetTargets(fleet: Fleet, targets: Connection[]) {
 export function trainCase(item: SendCase, trainNumber: string): SendCase {
   const variables = { ...item.variables };
   delete variables.trainNumber;
-  return { ...item, variables, fleet: undefined, trainNumber };
+  const partition = item.fleet?.kafkaPartitions?.[trainNumber];
+  return {
+    ...item,
+    ...(partition !== undefined ? { kafkaPartition: partition } : {}),
+    variables,
+    fleet: undefined,
+    trainNumber,
+  };
 }
 
 export function localStamp(value: number | Date): string {

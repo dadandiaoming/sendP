@@ -48,12 +48,16 @@ export function trainLabel(item: SendCase, defaultTrain?: string) {
 
 function FleetFields({
   fleet,
+  hasKafka,
+  defaultPartition,
   trains,
   addresses,
   fields,
   change,
 }: {
   fleet: Fleet;
+  hasKafka: boolean;
+  defaultPartition?: number;
   trains: string[];
   addresses: number;
   fields: Field[];
@@ -144,11 +148,46 @@ function FleetFields({
             {tr("最后一列在")} {((list.length - 1) * fleet.staggerMs) / 1000}{" "}
             {tr("秒后启动")}
           </span>
-          <div>
-            {list.map((n) => (
-              <code key={n}>{n}</code>
-            ))}
-          </div>
+          {hasKafka ? (
+            <fieldset className="col-span-full min-w-0">
+              <legend>{tr("按车号指定 Kafka 分区")}</legend>
+              <p className="simulation-help">
+                {tr("留空沿用用例默认分区。默认分区留空时自动分配。")}
+              </p>
+              <div className="grid max-h-60 grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-3 overflow-y-auto p-1">
+                {list.map((n) => (
+                  <label key={n}>
+                    {tr("车号")} {n}
+                    <Input
+                      aria-label={tr("Kafka 分区") + " " + n}
+                      type="number"
+                      min={0}
+                      max={2147483647}
+                      step={1}
+                      placeholder={
+                        defaultPartition === undefined
+                          ? tr("自动")
+                          : String(defaultPartition)
+                      }
+                      value={fleet.kafkaPartitions?.[n] ?? ""}
+                      onChange={(e) => {
+                        const kafkaPartitions = { ...fleet.kafkaPartitions };
+                        if (e.target.value === "") delete kafkaPartitions[n];
+                        else kafkaPartitions[n] = e.target.valueAsNumber;
+                        change({ ...fleet, kafkaPartitions });
+                      }}
+                    />
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          ) : (
+            <div>
+              {list.map((n) => (
+                <code key={n}>{n}</code>
+              ))}
+            </div>
+          )}
         </div>
       )}
       <p className="simulation-help">
@@ -277,6 +316,7 @@ function ScheduleFields({
 
 type Pane = "fleet" | "schedule" | "scenario";
 export default function CaseSimulation({
+  hasKafka = false,
   item,
   signals,
   trains,
@@ -291,6 +331,7 @@ export default function CaseSimulation({
   run,
   preview,
 }: {
+  hasKafka?: boolean;
   preview: ReactNode;
   item: SendCase;
   signals: CaseSignal[];
@@ -399,6 +440,8 @@ export default function CaseSimulation({
                 {item.fleet ? (
                   <FleetFields
                     fleet={item.fleet}
+                    hasKafka={hasKafka}
+                    defaultPartition={item.kafkaPartition}
                     trains={trains}
                     fields={fields}
                     addresses={item.connectionIds?.length ?? 1}

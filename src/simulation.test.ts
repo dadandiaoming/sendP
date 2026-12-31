@@ -16,6 +16,7 @@ import {
 } from "./projectModel";
 import {
   trainList,
+  trainCase,
   validateFleetTargets,
   scheduleWindow,
   stageAt,
@@ -504,4 +505,23 @@ describe("fault scenario", () => {
     s.item.jsonText = "{}";
     expect(() => validateWorkspace(s.ws)).toThrow("报文结构");
   });
+});
+
+it("resolves Kafka partitions by train number including partition zero", () => {
+  const item = newCase(newProject(initialWorkspace()));
+  item.fleet = {
+    numbers: "3,1,2",
+    staggerMs: 0,
+    kafkaPartitions: { "0001": 0, "0003": 4 },
+  };
+  const partitions = () =>
+    trainList(item.fleet!).map((id) => trainCase(item, id).kafkaPartition);
+  expect(partitions()).toEqual([4, 0, undefined]);
+  item.kafkaPartition = 2;
+  expect(partitions()).toEqual([4, 0, 2]);
+  for (const value of [-1, 1.5, 2147483648]) {
+    expect(() =>
+      trainList({ ...item.fleet!, kafkaPartitions: { "0001": value } }),
+    ).toThrow(/分区/);
+  }
 });

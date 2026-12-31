@@ -1,3 +1,4 @@
+import FleetMonitor from "./FleetMonitor";
 import { translate as tr, locale } from "./language";
 import CaseSimulation, { scheduleStamp, trainLabel } from "./CaseSimulation";
 import { targetKey, targetName } from "./caseRunner";
@@ -612,6 +613,17 @@ export default function ProjectConsole({
                   );
                 }}
                 errors={() => onViewChange("events")}
+              />
+              <FleetMonitor
+                rows={scoped}
+                now={runtime.now}
+                inspect={(key, target) => {
+                  const row = scoped.find((r) => r.key === key);
+                  if (row) {
+                    openCase(row.project, row.item);
+                    setTargetId(targetKey(target));
+                  }
+                }}
               />
               <CaseSignalCharts
                 caseContext={
@@ -1358,6 +1370,7 @@ export default function ProjectConsole({
           </div>
           <CaseSimulation
             key={draft.id}
+            hasKafka={draftHasKafka}
             item={draft}
             onChange={setDraft}
             signals={signals}
@@ -1497,7 +1510,7 @@ export default function ProjectConsole({
                   </label>
                   {draftHasKafka && (
                     <label>
-                      {tr("Kafka 分区")}
+                      {draft.fleet ? tr("Kafka 默认分区") : tr("Kafka 分区")}
                       <Input
                         type="number"
                         min="0"

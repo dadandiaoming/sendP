@@ -209,7 +209,7 @@ fn common_case_properties(target: &mut Map<String, Value>, for_update: bool) {
     );
     target.insert(
         "fleet".into(),
-        json!({ "type": ["object", "null"], "description": "多列车配置 { numbers: '0001-0030', staggerMs: 1000, fieldId?: '...' }；null 可移除" }),
+        json!({ "type": ["object", "null"], "description": "多列车配置 { numbers: '0001-0030', staggerMs: 1000, fieldId?: '...', kafkaPartitions?: { '0001': 0, '0002': 1 } }；null 可移除" }),
     );
     target.insert(
         "schedule".into(),
