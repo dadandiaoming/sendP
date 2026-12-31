@@ -183,6 +183,51 @@ export async function bundlePointTables<T>(data: T): Promise<T> {
   const tables = await Promise.all(ids.map(getPointTable));
   return { ...data, pointTables: tables };
 }
+// Load a complete workspace snapshot from disk, keeping the stored point-table IDs stable so
+// the desktop app and the MCP server always refer to the same point table.
+export async function hydratePointTablesInPlace(
+  data: unknown,
+): Promise<unknown> {
+  if (!data || typeof data !== "object") return data;
+  const input = data as {
+    pointTables?: unknown;
+    templates?: {
+      signalTable?: PointTableSource;
+    }[];
+    signalTable?: PointTableSource;
+  };
+  const copy = structuredClone(input);
+  const templates = copy.templates ?? [copy];
+  const sources = templates.flatMap((t) =>
+    t.signalTable ? [t.signalTable] : [],
+  );
+  if (!sources.length) {
+    delete copy.pointTables;
+    return copy;
+  }
+  const stored = input.pointTables;
+  if (stored !== undefined && (!Array.isArray(stored) || stored.length > 100))
+    throw new Error("点表数据格式无效。");
+  const tables = stored as PointTable[] | undefined;
+  tables?.forEach(validatePointTable);
+  await putPointTables(tables ?? []);
+  for (const source of sources) {
+    validatePointSource(source);
+    const table = tables?.find((t) => t.source.id === source.id);
+    if (!table) continue;
+    if (
+      table.source.fieldId !== source.fieldId ||
+      table.source.baseOffset !== source.baseOffset ||
+      table.source.payloadLength !== source.payloadLength ||
+      table.source.endian !== source.endian ||
+      table.source.signalCount !== source.signalCount ||
+      Boolean(table.source.fullTable) !== Boolean(source.fullTable)
+    )
+      throw new Error("点表来源与模板引用不一致。");
+  }
+  delete copy.pointTables;
+  return copy;
+}
 export async function hydratePointTables(data: unknown): Promise<unknown> {
   if (!data || typeof data !== "object") return data;
   const input = data as {

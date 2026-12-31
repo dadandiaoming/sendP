@@ -16,6 +16,7 @@ import {
   hydratePointTables,
   putPointTables,
 } from "./pointTables";
+import { Plug, PlugZap, LoaderCircle as McpSpinner } from "lucide-react";
 import ThemeControl from "./ThemeControl";
 import { useSendHistory } from "./useSendHistory";
 import SendHistoryPanel from "./SendHistoryPanel";
@@ -106,6 +107,11 @@ import {
   projectTemplateName,
 } from "./projectWorkflow";
 import { useSceneTransition } from "./useSceneTransition";
+import {
+  decodeWorkspaceSnapshot,
+  encodeWorkspaceSnapshot,
+} from "./workspaceFile";
+import type { WorkspaceFile } from "./workspaceFile";
 import { sceneIntent } from "./sceneMotion";
 import { isCaseActive, useCaseRuntime } from "./useCaseRuntime";
 
@@ -302,6 +308,12 @@ function JsonEditor({
     </div>
   );
 }
+type McpInfo = {
+  enabled: boolean;
+  workspaceFile: string;
+  configExample: unknown;
+};
+
 export default function App() {
   useLanguage();
   const [updateTarget, setUpdateTarget] = useState<HTMLDivElement | null>(null);
@@ -466,6 +478,24 @@ export default function App() {
   }, [ws.connections]);
   const [projectNotice, setProjectNotice] = useState("");
   const [modal, setModal] = useState<"help" | null>(null);
+  const [mcpBusy, setMcpBusy] = useState(false);
+  const [mcpError, setMcpError] = useState("");
+  const [mcpInfo, setMcpInfo] = useState<McpInfo | null>(null);
+  async function toggleMcp() {
+    if (!mcpInfo || mcpBusy) return;
+    setMcpBusy(true);
+    setMcpError("");
+    try {
+      setMcpInfo(
+        await invoke<McpInfo>("set_mcp_enabled", { enabled: !mcpInfo.enabled }),
+      );
+    } catch (error) {
+      setMcpError(tr("保存 MCP 设置失败：") + String(error));
+      setNotice(tr("保存 MCP 设置失败：") + String(error));
+    } finally {
+      setMcpBusy(false);
+    }
+  }
   const [mode, setMode] = useState("builder");
   const [raw, setRaw] = useState("Hello, SendP");
   const [encoding, setEncoding] = useState("utf-8");
@@ -552,6 +582,123 @@ export default function App() {
       }
     }
   }, [ws, saveBlocked]);
+  const hasTasksRef = useRef(hasTasks);
+  hasTasksRef.current = hasTasks;
+  const diskStampRef = useRef<string | null>(null);
+  const diskReadyRef = useRef(false);
+  const diskWritingRef = useRef(false);
+  const diskWriteChainRef = useRef<Promise<void>>(Promise.resolve());
+  const persistWorkspaceFile = () => {
+    if (!native || saveBlocked || !diskReadyRef.current)
+      return diskWriteChainRef.current;
+    diskWriteChainRef.current = diskWriteChainRef.current.then(async () => {
+      if (!native || saveBlocked || !diskReadyRef.current) return;
+      diskWritingRef.current = true;
+      try {
+        const content = await encodeWorkspaceSnapshot(workspaceRef.current);
+        const stamp = await invoke<string>("workspace_write", {
+          content,
+          expectedStamp: diskStampRef.current,
+        });
+        diskStampRef.current = stamp;
+      } catch (error) {
+        if (!String(error).includes("WORKSPACE_CONFLICT"))
+          setNotice(tr("工作区文件保存失败：") + String(error));
+      } finally {
+        diskWritingRef.current = false;
+      }
+    });
+    return diskWriteChainRef.current;
+  };
+  useEffect(() => {
+    if (!native) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const file = await invoke<WorkspaceFile | null>("workspace_read");
+        if (cancelled) return;
+        if (file) {
+          let decoded;
+          try {
+            decoded = await decodeWorkspaceSnapshot(file.content);
+          } catch (error) {
+            if (cancelled) return;
+            diskStampRef.current = file.stamp;
+            diskReadyRef.current = true;
+            setNotice(
+              tr("工作区文件无法加载，已保留本地配置：") + String(error),
+            );
+            return;
+          }
+          if (cancelled) return;
+          diskStampRef.current = file.stamp;
+          diskReadyRef.current = true;
+          setSaveBlocked(false);
+          setWs(
+            isolateProjectOwnership({
+              ...decoded,
+              projects: decoded.projects ?? [],
+            }),
+          );
+        } else {
+          diskReadyRef.current = true;
+          await persistWorkspaceFile();
+        }
+      } catch (error) {
+        if (cancelled) return;
+        diskReadyRef.current = true;
+        setNotice(tr("工作区文件同步失败：") + String(error));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  useEffect(() => {
+    if (!native || saveBlocked || !diskReadyRef.current) return;
+    const timer = window.setTimeout(() => {
+      void persistWorkspaceFile();
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [ws, saveBlocked]);
+  useEffect(() => {
+    if (!native) return;
+    let cancelled = false;
+    let busy = false;
+    const timer = window.setInterval(async () => {
+      if (cancelled || busy || !diskReadyRef.current || diskWritingRef.current)
+        return;
+      busy = true;
+      try {
+        const stamp = await invoke<string | null>("workspace_stamp");
+        if (cancelled || !stamp || stamp === diskStampRef.current) return;
+        if (diskWritingRef.current || hasTasksRef.current) return;
+        await diskWriteChainRef.current;
+        if (cancelled || diskWritingRef.current || hasTasksRef.current) return;
+        const file = await invoke<WorkspaceFile | null>("workspace_read");
+        if (cancelled || !file || file.stamp === diskStampRef.current) return;
+        const decoded = await decodeWorkspaceSnapshot(file.content);
+        if (cancelled || hasTasksRef.current) return;
+        diskStampRef.current = file.stamp;
+        setSaveBlocked(false);
+        setWs(
+          isolateProjectOwnership({
+            ...decoded,
+            projects: decoded.projects ?? [],
+          }),
+        );
+        setNotice(tr("已同步 MCP / AI 更新的工作区"));
+      } catch (error) {
+        if (!cancelled) setNotice(tr("同步工作区文件失败：") + String(error));
+      } finally {
+        busy = false;
+      }
+    }, 1500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
   useEffect(() => {
     setPacket(null);
     setFieldLengths({});
@@ -643,6 +790,22 @@ export default function App() {
       previous?.focus();
     };
   }, [modal]);
+  useEffect(() => {
+    if (!native) return;
+    let active = true;
+    setMcpError("");
+    invoke<McpInfo>("mcp_server_info")
+      .then((info) => {
+        if (active) setMcpInfo(info);
+      })
+      .catch((error) => {
+        if (active) setMcpInfo(null);
+        setMcpError(tr("读取 MCP 服务信息失败：") + String(error));
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   async function action(fn: () => Promise<unknown>) {
     try {
       await fn();
@@ -936,6 +1099,44 @@ export default function App() {
     page === "cases" || page === "values" || page === "events"
       ? page
       : "overview";
+  const McpIcon = mcpBusy ? McpSpinner : mcpInfo?.enabled ? PlugZap : Plug;
+  const mcpLabel = mcpInfo
+    ? "MCP · " + (mcpInfo.enabled ? tr("已开启") : tr("已关闭"))
+    : mcpError || tr("正在读取 MCP 设置…");
+  const serviceActions = (
+    <>
+      <div ref={setUpdateTarget} />
+      {native && (
+        <Button
+          type="button"
+          role="switch"
+          aria-label={tr("启用 MCP 服务")}
+          aria-checked={!!mcpInfo?.enabled}
+          aria-busy={mcpBusy}
+          title={mcpLabel}
+          variant="ghost"
+          size="icon"
+          className="h-9 w-9 p-0"
+          style={
+            mcpInfo?.enabled
+              ? { color: "var(--online)", background: "var(--tx-bg)" }
+              : { color: "var(--muted)" }
+          }
+          disabled={mcpBusy || !mcpInfo}
+          onClick={toggleMcp}
+        >
+          <McpIcon
+            aria-hidden="true"
+            className={
+              mcpBusy
+                ? "size-[18px] animate-spin motion-reduce:animate-none"
+                : "size-[18px]"
+            }
+          />
+        </Button>
+      )}
+    </>
+  );
   return (
     <>
       <AppUpdates blocked={hasTasks} target={updateTarget} />
@@ -949,7 +1150,7 @@ export default function App() {
           isDeleteLocked={isDeleteLocked}
           error={notice}
           status={projectNotice}
-          headerActions={<div ref={setUpdateTarget} />}
+          headerActions={serviceActions}
         />
       )}
       <div
@@ -999,7 +1200,7 @@ export default function App() {
             </button>
           </div>
           <div className="app-header-actions">
-            {activeProject && <div ref={setUpdateTarget} />}
+            {activeProject && serviceActions}
             <ThemeControl />
           </div>
         </header>
@@ -2642,6 +2843,83 @@ export default function App() {
                     "详细协议规则、字段 JSON 示例和开发方式见项目 docs 目录。",
                   )}
                 </p>
+                <div className="mcp-help">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <h3>{tr("MCP 服务（供 AI 工具调用）")}</h3>
+                    {mcpInfo && <span>{mcpLabel}</span>}
+                  </div>
+                  {mcpError && <p role="alert">{mcpError}</p>}
+                  {mcpInfo?.enabled ? (
+                    <>
+                      <p>
+                        {tr(
+                          "允许已配置的 AI 工具读写本机工作区。关闭后，已有连接的后续调用也会被拒绝。",
+                        )}
+                      </p>
+                      <p>
+                        {tr("工作区文件：")}
+                        <code>{mcpInfo.workspaceFile}</code>
+                      </p>
+                      <p>
+                        {tr(
+                          "先创建项目，再配置通信地址和动态报文，最后查询信号并创建用例。修改配置后请在桌面端完成检查。",
+                        )}
+                      </p>
+                      <code>
+                        create_project → configure_connection → configure_packet
+                        → list_case_signals → create_case
+                      </code>
+                      <p>
+                        {tr(
+                          "创建用例示例：将项目名和信号键换成查询结果中的实际值。默认使用首个通信地址，次数为 0 时持续发送。",
+                        )}
+                      </p>
+                      <pre>
+                        {JSON.stringify(
+                          {
+                            name: "create_case",
+                            arguments: {
+                              project: "Demo",
+                              name: "Speed test",
+                              intervalMs: 500,
+                              count: 10,
+                              signals: { "field:speed": "42" },
+                            },
+                          },
+                          null,
+                          2,
+                        )}
+                      </pre>
+                      <p>
+                        {tr(
+                          "用 set_case_signals 修改信号值，传 null 可取消勾选。用 update_case 调整名称、地址、间隔或次数。保存后在控制台手动启动。",
+                        )}
+                      </p>
+                      <p>
+                        {tr(
+                          "command 根据本机 SendP 的实际位置生成。请先安装再复制配置。移动应用或更改安装路径后，请重新复制并更新 AI 客户端配置。",
+                        )}
+                      </p>
+                      <pre>
+                        {JSON.stringify(mcpInfo.configExample, null, 2)}
+                      </pre>
+                    </>
+                  ) : mcpInfo ? (
+                    <p>
+                      {tr(
+                        "点击顶部版本更新按钮旁的插头图标开启 MCP，允许 AI 工具读取和修改项目及发送用例。",
+                      )}
+                    </p>
+                  ) : native ? (
+                    !mcpError && <p>{tr("正在读取 MCP 设置…")}</p>
+                  ) : (
+                    <p>
+                      {tr(
+                        "在桌面应用中使用时，这里会显示可执行文件路径和 MCP 客户端配置示例。",
+                      )}
+                    </p>
+                  )}
+                </div>
               </div>
             </section>
           </div>

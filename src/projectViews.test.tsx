@@ -131,6 +131,51 @@ describe("project entry and two-area page rendering", () => {
       if (view === "events") expect(html).toContain("最近运行事件");
     }
   });
+  it("places signal selection inside case settings before the save action", () => {
+    const { workspace: ws, project } = fixture();
+    const item = project.cases[0];
+    const html = renderToString(
+      <ProjectConsole
+        ws={ws}
+        setWs={noop}
+        projectId={project.id}
+        view="cases"
+        initialDetail={{ projectId: project.id, caseId: item.id }}
+        runtime={{
+          runs: {},
+          schedules: {},
+          scheduleEvents: [],
+          arm: noop,
+          stopTrain: async () => {},
+          ready: false,
+          now: Date.now(),
+          start: async () => {},
+          stop: async () => {},
+        }}
+        editConnection={noop}
+        editTemplate={noop}
+        exportWorkspace={noop}
+        onViewChange={noop}
+      />,
+    );
+    const configStart = html.indexOf('class="panel case-config"');
+    const summaryStart = html.indexOf(
+      'class="panel case-run-summary"',
+      configStart,
+    );
+    expect(configStart).toBeGreaterThanOrEqual(0);
+    expect(summaryStart).toBeGreaterThan(configStart);
+    const configHtml = html.slice(configStart, summaryStart);
+    expect(configHtml).toContain("用例配置");
+    expect(configHtml).toContain("选择发送信号");
+    expect(configHtml).toContain("case-selected-summary is-empty");
+    expect(configHtml).toContain("保存用例");
+    expect(configHtml).toContain("用例信号类型");
+    expect(configHtml.indexOf("选择发送信号")).toBeLessThan(
+      configHtml.indexOf("保存用例"),
+    );
+    expect(html).not.toContain('class="panel console-values"');
+  });
   it("renders NiFi packet decoder with frame serial filter and Java package ID mapping hint", () => {
     const { project } = fixture();
     const html = renderToString(

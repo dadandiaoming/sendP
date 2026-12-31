@@ -8,6 +8,12 @@ mod network;
 mod nifi_import;
 mod packet;
 mod point_import;
+pub mod mcp;
+pub mod mcp_case;
+mod mcp_catalog;
+mod mcp_validate;
+mod mcp_project;
+pub mod workspace_store;
 use std::sync::Arc;
 use tauri_plugin_dialog::DialogExt;
 #[tauri::command]
@@ -113,7 +119,12 @@ pub fn run() {
             network::close_connection,
             network::send_once,
             network::start_job,
-            network::stop_job
+            network::stop_job,
+            workspace_store::workspace_read,
+            workspace_store::workspace_write,
+            workspace_store::workspace_stamp,
+            mcp::set_mcp_enabled,
+            mcp::mcp_server_info
         ])
         .build(tauri::generate_context!())
         .expect("SendP failed to start")

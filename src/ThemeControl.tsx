@@ -1,5 +1,5 @@
 import { changeLanguage, useLanguage, translate as tr } from "./language";
-import { Moon, Sun } from "lucide-react";
+import { Languages, Moon, Sun } from "lucide-react";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { resolvedTheme, useTheme } from "./theme";
 import { Button } from "@/components/ui/button";
@@ -31,12 +31,14 @@ export default function ThemeControl() {
       <Button
         type="button"
         variant="ghost"
-        size="sm"
+        size="icon"
+        className="h-9 w-9 p-0"
         lang={language === "en" ? "zh-CN" : "en"}
+        aria-label={language === "en" ? "切换到中文" : "Switch to English"}
         title={language === "en" ? "切换到中文" : "Switch to English"}
         onClick={() => changeLanguage(language === "en" ? "zh-CN" : "en")}
       >
-        {language === "en" ? "中文" : "English"}
+        <Languages className="size-[18px]" aria-hidden="true" />
       </Button>
       <Button
         type="button"

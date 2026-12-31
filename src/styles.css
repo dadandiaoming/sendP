@@ -524,7 +524,7 @@
 }
 .console-detail-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   margin-bottom: var(--console-section-gap);
 }
@@ -533,21 +533,47 @@
   padding: 0 18px 14px;
   min-width: 0;
 }
-.case-config .panel-heading,
-.case-run-summary .panel-heading {
+.case-config > .panel-heading,
+.case-run-summary > .panel-heading {
   margin-inline: -18px;
+  padding-inline: 18px;
+}
+.case-config .case-signal-selector {
+  margin: 18px -18px 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.case-config .case-signal-selector .panel-heading {
+  margin-inline: 0;
   padding-inline: 18px;
 }
 .case-save-actions {
   flex-wrap: wrap;
+  margin-top: 16px;
+}
+.case-selected-summary {
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.case-selected-summary strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.case-selected-summary.is-empty strong {
+  color: var(--danger);
 }
 .case-run-summary dl {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px 20px;
   font-size: 12px;
 }
 .case-run-summary dl div {
   display: flex;
-  justify-content: space-between;
-  gap: 12px;
+  flex-direction: column;
+  gap: 5px;
   margin: 14px 0;
 }
 .case-run-summary dt {
@@ -585,6 +611,9 @@
   .console-charts,
   .console-detail-layout {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .case-run-summary dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .console-metrics > div,
   .console-metrics > button {

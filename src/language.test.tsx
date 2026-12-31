@@ -13,10 +13,14 @@ it("switches both app areas and stores only the language preference", () => {
     expect(html).toContain("Choose a project");
     expect(html).toContain("Project overview");
     expect(html).toContain("Send console");
-    expect(html).toContain("中文");
+    expect(html).toContain('aria-label="切换到中文"');
+    expect(html).toContain("lucide-languages");
     expect(translate("自定义项目名称")).toBe("自定义项目名称");
     changeLanguage("zh-CN");
-    expect(renderToString(<App />)).toContain("选择你的联调项目");
+    const zhHtml = renderToString(<App />);
+    expect(zhHtml).toContain("选择你的联调项目");
+    expect(zhHtml).toContain('aria-label="Switch to English"');
+    expect(zhHtml).toContain("lucide-languages");
   } finally {
     vi.unstubAllGlobals();
     changeLanguage("zh-CN");

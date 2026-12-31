@@ -67,6 +67,7 @@ type Props = {
   projectId: string;
   view: "overview" | "cases" | "values" | "events";
   onViewChange: (view: "overview" | "cases" | "values" | "events") => void;
+  initialDetail?: { projectId: string; caseId: string } | null;
 };
 const stamp = (time?: number) =>
   time ? new Date(time).toLocaleTimeString(locale(), { hour12: false }) : "—";
@@ -95,6 +96,7 @@ export default function ProjectConsole({
   projectId,
   view,
   onViewChange,
+  initialDetail = null,
 }: Props) {
   const projects = (ws.projects ?? []).filter((p) => p.id === projectId);
   const scope = projectId;
@@ -102,9 +104,15 @@ export default function ProjectConsole({
   const [detail, setDetail] = useState<{
     projectId: string;
     caseId: string;
-  } | null>(null);
+  } | null>(initialDetail);
   const [jsonStatus, setJsonStatus] = useState("");
-  const [draft, setDraft] = useState<SendCase | null>(null);
+  const [draft, setDraft] = useState<SendCase | null>(() => {
+    if (!initialDetail) return null;
+    const item = ws.projects
+      ?.find((p) => p.id === initialDetail.projectId)
+      ?.cases.find((c) => c.id === initialDetail.caseId);
+    return item ? structuredClone(item) : null;
+  });
   const projectTemplate = ws.templates.find(
     (t) => t.id === projects[0]?.templateId,
   );
@@ -123,6 +131,7 @@ export default function ProjectConsole({
   const [checked, setChecked] = useState<string[]>([]);
   const [chartCaseKey, setChartCaseKey] = useState<string | null>(null);
   const [signalQuery, setSignalQuery] = useState("");
+  const [signalKind, setSignalKind] = useState("");
   const [system, setSystem] = useState("");
   const [selectedOnly, setSelectedOnly] = useState(false);
   const [signalPage, setSignalPage] = useState(0);
@@ -222,17 +231,25 @@ export default function ProjectConsole({
     () => [...new Set(signals.map((s) => s.system))],
     [signals],
   );
+  const signalKinds = useMemo(
+    () =>
+      [...new Set(signals.map((s) => s.kind))].sort((a, b) =>
+        a.localeCompare(b, "en", { numeric: true }),
+      ),
+    [signals],
+  );
   const filteredSignals = useMemo(
     () =>
       signals.filter(
         (s) =>
           (!system || s.system === system) &&
+          (!signalKind || s.kind === signalKind) &&
           (!selectedOnly || (draft && Object.hasOwn(draft.signals, s.key))) &&
           `${s.name} ${s.description}`
             .toLowerCase()
             .includes(signalQuery.toLowerCase()),
       ),
-    [signals, system, selectedOnly, draft, signalQuery],
+    [signals, system, signalKind, selectedOnly, draft, signalQuery],
   );
   const signalKeys = new Set(signals.map((s) => s.key));
   const missingKeys = Object.keys(draft?.signals ?? {}).filter(
@@ -355,6 +372,7 @@ export default function ProjectConsole({
     setError("");
     setSignalPage(0);
     setSystem("");
+    setSignalKind("");
     setSignalQuery("");
     setSelectedOnly(false);
   }
@@ -1623,35 +1641,366 @@ export default function ProjectConsole({
                     </p>
                   </div>
                 )}
-                <div className="row case-save-actions">
-                  <Button disabled={!dirty || !signalReady} onClick={saveCase}>
-                    {tr("保存用例")}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    disabled={!dirty}
-                    onClick={() => {
-                      if (savedCase) setDraft(structuredClone(savedCase));
-                      setError("");
-                    }}
-                  >
-                    {tr("放弃修改")}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    className="text-destructive"
-                    onClick={() =>
-                      setDeleteTarget({
-                        projectId: project.id,
-                        caseId: draft.id,
-                      })
-                    }
-                  >
-                    <Trash2 size={13} />
-                    {tr("删除用例")}
-                  </Button>
-                </div>
               </fieldset>
+              {draft.jsonText === undefined && (
+                <section
+                  className="console-values case-signal-selector"
+                  aria-label={tr("选择发送信号")}
+                >
+                  <div className="panel-heading">
+                    <div>
+                      <h2>{tr("选择发送信号")}</h2>
+                      <span className="subtle">
+                        {tr("已选")} {Object.keys(draft.signals).length} /{" "}
+                        {signals.length.toLocaleString()}
+                      </span>
+                    </div>
+                    <button
+                      onClick={() => template && editTemplate(template.id)}
+                      disabled={!template}
+                    >
+                      {tr("查看报文构造")}
+                    </button>
+                  </div>
+                  <p className="case-signal-help">
+                    {draftKafkaOnly
+                      ? tr(
+                          "发送到 Kafka 时直接组装全量表 JSON（含 packKey、signals、time、train_id、p_id）：已选信号发送所填值或逐帧生成值，未选信号全部使用全量表默认值。",
+                        )
+                      : template?.signalTable ||
+                          template?.profile === "pma8t-v08"
+                        ? tr(
+                            "按项目全量表顺序组装完整载荷，未选信号使用内置点表默认值。修改原始整数，不做工程量换算；共享字节的冲突覆盖会在构造时提示。",
+                          )
+                        : tr(
+                            "选择模板字段作为信号。未选字段保留模板值；长度、校验与动态时间由构造器计算。重复字段的实际值展示首次实例。",
+                          )}
+                  </p>
+                  {signalReady && missingKeys.length > 0 && (
+                    <div className="console-error" role="alert">
+                      {tr("有")} {missingKeys.length}{" "}
+                      {tr("个已选信号在当前模板中不存在。")}
+                      <button
+                        disabled={locked}
+                        onClick={() =>
+                          setDraft({
+                            ...draft,
+                            scenario: remapScenario(
+                              draft.scenario,
+                              new Map([...signalKeys].map((key) => [key, key])),
+                            ),
+                            generators: Object.fromEntries(
+                              Object.entries(draft.generators ?? {}).filter(
+                                ([key]) => signalKeys.has(key),
+                              ),
+                            ),
+                            signals: Object.fromEntries(
+                              Object.entries(draft.signals).filter(([key]) =>
+                                signalKeys.has(key),
+                              ),
+                            ),
+                          })
+                        }
+                      >
+                        {tr("移除失效信号")}
+                      </button>
+                    </div>
+                  )}
+                  <div className="console-filters">
+                    <Input
+                      aria-label={tr("搜索用例信号")}
+                      placeholder={tr("搜索信号名称、VID 或字节偏移")}
+                      value={signalQuery}
+                      onChange={(e) => {
+                        setSignalQuery(e.target.value);
+                        setSignalPage(0);
+                      }}
+                    />
+                    <Select
+                      value={system || "all"}
+                      onValueChange={(v) => {
+                        setSystem(v === "all" ? "" : v);
+                        setSignalPage(0);
+                      }}
+                    >
+                      <SelectTrigger aria-label={tr("用例信号子系统")}>
+                        <SelectValue placeholder={tr("全部子系统 / 字段组")} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">
+                          {tr("全部子系统 / 字段组")}
+                        </SelectItem>
+                        {systems.map((s) => (
+                          <SelectItem key={s} value={s}>
+                            {s}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Select
+                      value={signalKind || "all"}
+                      onValueChange={(value) => {
+                        setSignalKind(value === "all" ? "" : value);
+                        setSignalPage(0);
+                      }}
+                    >
+                      <SelectTrigger aria-label={tr("用例信号类型")}>
+                        <SelectValue placeholder={tr("全部信号类型")} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">
+                          {tr("全部信号类型")}
+                        </SelectItem>
+                        {signalKinds.map((kind) => (
+                          <SelectItem key={kind} value={kind}>
+                            {kind}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <label className="check-label">
+                      <input
+                        type="checkbox"
+                        checked={selectedOnly}
+                        onChange={(e) => {
+                          setSelectedOnly(e.target.checked);
+                          setSignalPage(0);
+                        }}
+                      />
+                      {tr("仅看已选")}
+                    </label>
+                    <button
+                      disabled={
+                        locked ||
+                        !Object.keys(draft.signals).length ||
+                        !!draft.scenario
+                      }
+                      title={
+                        draft.scenario
+                          ? tr("请先移除故障场景，再取消全部选择")
+                          : undefined
+                      }
+                      onClick={() =>
+                        setDraft({ ...draft, signals: {}, generators: {} })
+                      }
+                    >
+                      {tr("取消全部选择")}
+                    </button>
+                  </div>
+                  <div className="generator-tools">
+                    <div>
+                      <strong>{tr("每帧生成信号值")}</strong>
+                      <p>
+                        {tr(
+                          "常量保持固定；随机值和 Rhai 函数在 Rust 后台逐帧生成，未勾选信号继续使用默认值。每用例最多 128 个动态信号。",
+                        )}
+                      </p>
+                    </div>
+                    <label>
+                      {tr("时间函数 UTC 偏移（分钟）")}
+                      <input
+                        type="number"
+                        min={-1439}
+                        max={1439}
+                        aria-label={tr("函数时区偏移")}
+                        disabled={locked}
+                        value={draft.generatorOffsetMinutes ?? 480}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            generatorOffsetMinutes: Number(e.target.value),
+                          })
+                        }
+                      />
+                    </label>
+                    {!draft.scenario && (
+                      <GenerationPreview
+                        template={template}
+                        item={draft}
+                        signals={signals}
+                        ready={signalReady}
+                        kafkaMode={draftKafkaOnly}
+                        connection={firstKafkaTarget}
+                      />
+                    )}
+                  </div>
+                  <div className="console-table-scroll">
+                    <table className="console-table case-signal-table">
+                      <thead>
+                        <tr>
+                          <th>{tr("选择")}</th>
+                          <th>{tr("信号 / 字段")}</th>
+                          <th>{tr("类型")}</th>
+                          <th>{tr("默认值")}</th>
+                          <th>{tr("用例发送值")}</th>
+                          <th>{tr("最近实际值")}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredSignals
+                          .slice(
+                            currentSignalPage * 30,
+                            (currentSignalPage + 1) * 30,
+                          )
+                          .map((signal) => {
+                            const selected = Object.hasOwn(
+                              draft.signals,
+                              signal.key,
+                            );
+                            return (
+                              <tr
+                                key={signal.key}
+                                className={selected ? "selected" : ""}
+                              >
+                                <td>
+                                  <input
+                                    type="checkbox"
+                                    disabled={
+                                      locked ||
+                                      !!draft.scenario?.tracks[signal.key]
+                                    }
+                                    aria-label={`${tr("选择信号 ")}${signal.name} ${signal.key}`}
+                                    checked={selected}
+                                    onChange={(e) => {
+                                      const values = { ...draft.signals };
+                                      if (e.target.checked)
+                                        values[signal.key] =
+                                          signal.defaultValue;
+                                      else delete values[signal.key];
+                                      const generators = {
+                                        ...draft.generators,
+                                      };
+                                      if (!e.target.checked)
+                                        delete generators[signal.key];
+                                      setDraft({
+                                        ...draft,
+                                        signals: values,
+                                        generators,
+                                      });
+                                    }}
+                                  />
+                                </td>
+                                <td>
+                                  {signal.name}
+                                  <small>{signal.description}</small>
+                                </td>
+                                <td className="mono">{signal.kind}</td>
+                                <td className="mono">{signal.defaultValue}</td>
+                                <td>
+                                  {draft.scenario?.tracks[signal.key] ? (
+                                    <span className="scenario-signal-value">
+                                      {tr("故障场景 ·")}{" "}
+                                      {draft.scenario.stages.length}{" "}
+                                      {tr("阶段")}
+                                      <small>
+                                        {draft.scenario.tracks[signal.key].join(
+                                          " → ",
+                                        )}
+                                      </small>
+                                    </span>
+                                  ) : (
+                                    <SignalGeneratorEditor
+                                      signal={signal}
+                                      disabled={locked || !selected}
+                                      value={
+                                        selected
+                                          ? draft.signals[signal.key]
+                                          : signal.defaultValue
+                                      }
+                                      rule={draft.generators?.[signal.key]}
+                                      change={(value, rule) => {
+                                        const generators = {
+                                          ...draft.generators,
+                                        };
+                                        if (rule) generators[signal.key] = rule;
+                                        else delete generators[signal.key];
+                                        setDraft({
+                                          ...draft,
+                                          signals: {
+                                            ...draft.signals,
+                                            [signal.key]: value,
+                                          },
+                                          generators,
+                                        });
+                                      }}
+                                    />
+                                  )}
+                                </td>
+                                <td className="mono">
+                                  {signalActual(observedRun, signal)}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                      </tbody>
+                    </table>
+                  </div>
+                  {!signalReady && (
+                    <div className="console-empty">
+                      {missingExcel
+                        ? tr("请先在项目配置的动态报文中上传 Excel 信号表。")
+                        : loadError || tr("正在载入全量信号表…")}
+                    </div>
+                  )}
+                  {signalReady && !filteredSignals.length && (
+                    <div className="console-empty">
+                      {tr("没有匹配的信号。")}
+                    </div>
+                  )}
+                  <Pager
+                    page={currentSignalPage}
+                    total={filteredSignals.length}
+                    change={setSignalPage}
+                  />
+                  <p className="case-signal-help">
+                    {tr("最近实际值取自")} {stamp(observedRun?.lastTxAt)}{" "}
+                    {tr(
+                      "的 TX 报文。编辑中的值不会影响正在运行或已发送的数据。",
+                    )}
+                  </p>
+                </section>
+              )}
+              <div className="row case-save-actions">
+                {draft.jsonText === undefined && (
+                  <span
+                    className={`case-selected-summary${Object.keys(draft.signals).length ? "" : " is-empty"}`}
+                  >
+                    {tr("已选")}{" "}
+                    <strong>{Object.keys(draft.signals).length}</strong>{" "}
+                    {tr("个信号")}
+                  </span>
+                )}
+                <Button
+                  disabled={locked || !dirty || !signalReady}
+                  onClick={saveCase}
+                >
+                  {tr("保存用例")}
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={locked || !dirty}
+                  onClick={() => {
+                    if (savedCase) setDraft(structuredClone(savedCase));
+                    setError("");
+                  }}
+                >
+                  {tr("放弃修改")}
+                </Button>
+                <Button
+                  variant="outline"
+                  className="text-destructive"
+                  disabled={locked}
+                  onClick={() =>
+                    setDeleteTarget({
+                      projectId: project.id,
+                      caseId: draft.id,
+                    })
+                  }
+                >
+                  <Trash2 size={13} />
+                  {tr("删除用例")}
+                </Button>
+              </div>
               <p className="help-text">
                 {draft.jsonText !== undefined
                   ? tr(
@@ -1842,288 +2191,6 @@ export default function ProjectConsole({
                   </tbody>
                 </table>
               </div>
-            </section>
-          )}
-          {draft.jsonText === undefined && (
-            <section className="panel console-values">
-              <div className="panel-heading">
-                <div>
-                  <h2>{tr("选择发送信号")}</h2>
-                  <span className="subtle">
-                    {tr("已选")} {Object.keys(draft.signals).length} /{" "}
-                    {signals.length.toLocaleString()}
-                  </span>
-                </div>
-                <button
-                  onClick={() => template && editTemplate(template.id)}
-                  disabled={!template}
-                >
-                  {tr("查看报文构造")}
-                </button>
-              </div>
-              <p className="case-signal-help">
-                {draftKafkaOnly
-                  ? tr(
-                      "发送到 Kafka 时直接组装全量表 JSON（含 packKey、signals、time、train_id、p_id）：已选信号发送所填值或逐帧生成值，未选信号全部使用全量表默认值。",
-                    )
-                  : template?.signalTable || template?.profile === "pma8t-v08"
-                    ? tr(
-                        "按项目全量表顺序组装完整载荷，未选信号使用内置点表默认值。修改原始整数，不做工程量换算；共享字节的冲突覆盖会在构造时提示。",
-                      )
-                    : tr(
-                        "选择模板字段作为信号。未选字段保留模板值；长度、校验与动态时间由构造器计算。重复字段的实际值展示首次实例。",
-                      )}
-              </p>
-              {signalReady && missingKeys.length > 0 && (
-                <div className="console-error" role="alert">
-                  {tr("有")} {missingKeys.length}{" "}
-                  {tr("个已选信号在当前模板中不存在。")}
-                  <button
-                    disabled={locked}
-                    onClick={() =>
-                      setDraft({
-                        ...draft,
-                        scenario: remapScenario(
-                          draft.scenario,
-                          new Map([...signalKeys].map((key) => [key, key])),
-                        ),
-                        generators: Object.fromEntries(
-                          Object.entries(draft.generators ?? {}).filter(
-                            ([key]) => signalKeys.has(key),
-                          ),
-                        ),
-                        signals: Object.fromEntries(
-                          Object.entries(draft.signals).filter(([key]) =>
-                            signalKeys.has(key),
-                          ),
-                        ),
-                      })
-                    }
-                  >
-                    {tr("移除失效信号")}
-                  </button>
-                </div>
-              )}
-              <div className="console-filters">
-                <Input
-                  aria-label={tr("搜索用例信号")}
-                  placeholder={tr("搜索信号名称、VID 或字节偏移")}
-                  value={signalQuery}
-                  onChange={(e) => {
-                    setSignalQuery(e.target.value);
-                    setSignalPage(0);
-                  }}
-                />
-                <Select
-                  value={system || "all"}
-                  onValueChange={(v) => {
-                    setSystem(v === "all" ? "" : v);
-                    setSignalPage(0);
-                  }}
-                >
-                  <SelectTrigger aria-label={tr("用例信号子系统")}>
-                    <SelectValue placeholder={tr("全部子系统 / 字段组")} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">
-                      {tr("全部子系统 / 字段组")}
-                    </SelectItem>
-                    {systems.map((s) => (
-                      <SelectItem key={s} value={s}>
-                        {s}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <label className="check-label">
-                  <input
-                    type="checkbox"
-                    checked={selectedOnly}
-                    onChange={(e) => {
-                      setSelectedOnly(e.target.checked);
-                      setSignalPage(0);
-                    }}
-                  />
-                  {tr("仅看已选")}
-                </label>
-                <button
-                  disabled={
-                    locked ||
-                    !Object.keys(draft.signals).length ||
-                    !!draft.scenario
-                  }
-                  title={
-                    draft.scenario
-                      ? tr("请先移除故障场景，再取消全部选择")
-                      : undefined
-                  }
-                  onClick={() =>
-                    setDraft({ ...draft, signals: {}, generators: {} })
-                  }
-                >
-                  {tr("取消全部选择")}
-                </button>
-              </div>
-              <div className="generator-tools">
-                <div>
-                  <strong>{tr("每帧生成信号值")}</strong>
-                  <p>
-                    {tr(
-                      "常量保持固定；随机值和 Rhai 函数在 Rust 后台逐帧生成，未勾选信号继续使用默认值。每用例最多 128 个动态信号。",
-                    )}
-                  </p>
-                </div>
-                <label>
-                  {tr("时间函数 UTC 偏移（分钟）")}
-                  <input
-                    type="number"
-                    min={-1439}
-                    max={1439}
-                    aria-label={tr("函数时区偏移")}
-                    disabled={locked}
-                    value={draft.generatorOffsetMinutes ?? 480}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        generatorOffsetMinutes: Number(e.target.value),
-                      })
-                    }
-                  />
-                </label>
-                {!draft.scenario && (
-                  <GenerationPreview
-                    template={template}
-                    item={draft}
-                    signals={signals}
-                    ready={signalReady}
-                    kafkaMode={draftKafkaOnly}
-                    connection={firstKafkaTarget}
-                  />
-                )}
-              </div>
-              <div className="console-table-scroll">
-                <table className="console-table case-signal-table">
-                  <thead>
-                    <tr>
-                      <th>{tr("选择")}</th>
-                      <th>{tr("信号 / 字段")}</th>
-                      <th>{tr("类型")}</th>
-                      <th>{tr("默认值")}</th>
-                      <th>{tr("用例发送值")}</th>
-                      <th>{tr("最近实际值")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredSignals
-                      .slice(
-                        currentSignalPage * 30,
-                        (currentSignalPage + 1) * 30,
-                      )
-                      .map((signal) => {
-                        const selected = Object.hasOwn(
-                          draft.signals,
-                          signal.key,
-                        );
-                        return (
-                          <tr
-                            key={signal.key}
-                            className={selected ? "selected" : ""}
-                          >
-                            <td>
-                              <input
-                                type="checkbox"
-                                disabled={
-                                  locked || !!draft.scenario?.tracks[signal.key]
-                                }
-                                aria-label={`${tr("选择信号 ")}${signal.name} ${signal.key}`}
-                                checked={selected}
-                                onChange={(e) => {
-                                  const values = { ...draft.signals };
-                                  if (e.target.checked)
-                                    values[signal.key] = signal.defaultValue;
-                                  else delete values[signal.key];
-                                  const generators = { ...draft.generators };
-                                  if (!e.target.checked)
-                                    delete generators[signal.key];
-                                  setDraft({
-                                    ...draft,
-                                    signals: values,
-                                    generators,
-                                  });
-                                }}
-                              />
-                            </td>
-                            <td>
-                              {signal.name}
-                              <small>{signal.description}</small>
-                            </td>
-                            <td className="mono">{signal.kind}</td>
-                            <td className="mono">{signal.defaultValue}</td>
-                            <td>
-                              {draft.scenario?.tracks[signal.key] ? (
-                                <span className="scenario-signal-value">
-                                  {tr("故障场景 ·")}{" "}
-                                  {draft.scenario.stages.length} {tr("阶段")}
-                                  <small>
-                                    {draft.scenario.tracks[signal.key].join(
-                                      " → ",
-                                    )}
-                                  </small>
-                                </span>
-                              ) : (
-                                <SignalGeneratorEditor
-                                  signal={signal}
-                                  disabled={locked || !selected}
-                                  value={
-                                    selected
-                                      ? draft.signals[signal.key]
-                                      : signal.defaultValue
-                                  }
-                                  rule={draft.generators?.[signal.key]}
-                                  change={(value, rule) => {
-                                    const generators = { ...draft.generators };
-                                    if (rule) generators[signal.key] = rule;
-                                    else delete generators[signal.key];
-                                    setDraft({
-                                      ...draft,
-                                      signals: {
-                                        ...draft.signals,
-                                        [signal.key]: value,
-                                      },
-                                      generators,
-                                    });
-                                  }}
-                                />
-                              )}
-                            </td>
-                            <td className="mono">
-                              {signalActual(observedRun, signal)}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                  </tbody>
-                </table>
-              </div>
-              {!signalReady && (
-                <div className="console-empty">
-                  {missingExcel
-                    ? tr("请先在项目配置的动态报文中上传 Excel 信号表。")
-                    : loadError || tr("正在载入全量信号表…")}
-                </div>
-              )}
-              {signalReady && !filteredSignals.length && (
-                <div className="console-empty">{tr("没有匹配的信号。")}</div>
-              )}
-              <Pager
-                page={currentSignalPage}
-                total={filteredSignals.length}
-                change={setSignalPage}
-              />
-              <p className="case-signal-help">
-                {tr("最近实际值取自")} {stamp(observedRun?.lastTxAt)}{" "}
-                {tr("的 TX 报文。编辑中的值不会影响正在运行或已发送的数据。")}
-              </p>
             </section>
           )}
           {draft.jsonText === undefined &&

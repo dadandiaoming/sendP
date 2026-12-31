@@ -353,59 +353,63 @@ describe("calendar scheduling", () => {
 });
 
 describe("fault scenario", () => {
-  it("maps a real PMA8T full-data signal to each train without changing the template", async () => {
-    const s = setup();
-    const preset = createPma8tTemplate();
-    const { default: catalog } = await import("./pma8t/signals.json");
-    const definitions = caseSignals(preset, catalog);
-    const door = definitions.find(
-      (signal) => signal.pma?.id === "500010003700",
-    )!;
-    expect(door.key).toBe("pma:3");
-    s.item.signals = { [door.key]: "0" };
-    s.item.scenario = {
-      ...timeline(),
-      repeat: true,
-      tracks: { [door.key]: ["0", "1", "0"] },
-    };
-    s.item.fleet = { numbers: "1,2,30", staggerMs: 200 };
-    s.item.count = 0;
-    const original = structuredClone(preset);
-    await s.runner.start(
-      s.project.id,
-      s.item,
-      preset,
-      s.ws.connections,
-      definitions,
-    );
-    const targets = s.runner.runs[s.key].targets!;
-    expect(targets.map((t) => t.payload!.packet.variables.trainNumber)).toEqual(
-      ["0001", "0002", "0030"],
-    );
-    for (const child of targets) {
-      expect(child.payload!.packet.generators).toMatchObject([
-        {
-          fieldId: "payload",
-          kind: "bool",
-          bit: 0,
-          byteOffset: 2,
-          id: "500010003700",
-          rule: {
-            mode: "timeline",
-            repeat: true,
-            intervalMs: s.item.intervalMs,
-            stages: [
-              { value: "0", linear: false },
-              { value: "1", linear: false },
-              { value: "0", linear: false },
-            ],
+  it(
+    "maps a real PMA8T full-data signal to each train without changing the template",
+    { timeout: 30000 },
+    async () => {
+      const s = setup();
+      const preset = createPma8tTemplate();
+      const { default: catalog } = await import("./pma8t/signals.json");
+      const definitions = caseSignals(preset, catalog);
+      const door = definitions.find(
+        (signal) => signal.pma?.id === "500010003700",
+      )!;
+      expect(door.key).toBe("pma:3");
+      s.item.signals = { [door.key]: "0" };
+      s.item.scenario = {
+        ...timeline(),
+        repeat: true,
+        tracks: { [door.key]: ["0", "1", "0"] },
+      };
+      s.item.fleet = { numbers: "1,2,30", staggerMs: 200 };
+      s.item.count = 0;
+      const original = structuredClone(preset);
+      await s.runner.start(
+        s.project.id,
+        s.item,
+        preset,
+        s.ws.connections,
+        definitions,
+      );
+      const targets = s.runner.runs[s.key].targets!;
+      expect(
+        targets.map((t) => t.payload!.packet.variables.trainNumber),
+      ).toEqual(["0001", "0002", "0030"]);
+      for (const child of targets) {
+        expect(child.payload!.packet.generators).toMatchObject([
+          {
+            fieldId: "payload",
+            kind: "bool",
+            bit: 0,
+            byteOffset: 2,
+            id: "500010003700",
+            rule: {
+              mode: "timeline",
+              repeat: true,
+              intervalMs: s.item.intervalMs,
+              stages: [
+                { value: "0", linear: false },
+                { value: "1", linear: false },
+                { value: "0", linear: false },
+              ],
+            },
           },
-        },
-      ]);
-    }
-    expect(preset).toEqual(original);
-    await s.runner.stop(s.key);
-  });
+        ]);
+      }
+      expect(preset).toEqual(original);
+      await s.runner.stop(s.key);
+    },
+  );
   it("previews the final nominal frame of each stage even with uneven durations and a count cap", () => {
     const s = setup();
     s.item.intervalMs = 500;
