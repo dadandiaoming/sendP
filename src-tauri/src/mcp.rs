@@ -157,6 +157,15 @@ fn common_case_properties(target: &mut Map<String, Value>, for_update: bool) {
         json!({ "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 100, "description": "发送地址 ID 列表，第一个作为 connectionId" }),
     );
     target.insert(
+        "kafkaPartition".into(),
+        json!({
+            "type": if for_update { json!(["integer", "null"]) } else { json!("integer") },
+            "minimum": 0,
+            "maximum": i32::MAX,
+            "description": "Kafka 发送分区。省略时自动分配，更新时可用 null 清除。"
+        }),
+    );
+    target.insert(
         "intervalMs".into(),
         json!({ "type": "integer", "minimum": 10, "maximum": 86400000, "description": "发送间隔（毫秒）" }),
     );

@@ -40,6 +40,7 @@ export type SendCase = {
   name: string;
   connectionId: string;
   connectionIds?: string[];
+  kafkaPartition?: number;
   intervalMs: number;
   count: number;
   signals: Record<string, string>;
@@ -438,12 +439,24 @@ export function resolveKafkaTrainId(
   return formatKafkaTrainId(raw);
 }
 
+function validateKafkaPartition(partition: unknown) {
+  if (
+    partition !== undefined &&
+    (typeof partition !== "number" ||
+      !Number.isInteger(partition) ||
+      partition < 0 ||
+      partition > 2147483647)
+  )
+    throw new Error("Kafka 分区须为 0 至 2147483647 的整数。");
+}
+
 export function buildKafkaCasePayload(
   template: Template,
   item: SendCase,
   definitions: CaseSignal[],
   connection?: Pick<Connection, "kafkaProjectId">,
 ): Payload {
+  validateKafkaPartition(item.kafkaPartition);
   assertTemplateMode(template, true);
   if (!item.name.trim()) throw new Error("请填写用例名称。");
   if (
@@ -767,6 +780,7 @@ export function validateProjects(value: unknown): asserts value is Project[] {
           (c.trainNumber !== "" && !/^\d{1,4}$/.test(c.trainNumber)))
       )
         throw new Error("用例列车编号无效。");
+      validateKafkaPartition(c.kafkaPartition);
       validateCaseVariables(c.variables);
       if (c.generators !== undefined) {
         if (!object(c.generators) || Object.keys(c.generators).length > 128)

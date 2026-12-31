@@ -1495,6 +1495,28 @@ export default function ProjectConsole({
                       }
                     />
                   </label>
+                  {draftHasKafka && (
+                    <label>
+                      {tr("Kafka 分区")}
+                      <Input
+                        type="number"
+                        min="0"
+                        max="2147483647"
+                        step="1"
+                        value={draft.kafkaPartition ?? ""}
+                        placeholder={tr("留空自动分配")}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            kafkaPartition:
+                              e.target.value === ""
+                                ? undefined
+                                : e.target.valueAsNumber,
+                          })
+                        }
+                      />
+                    </label>
+                  )}
                   {draftHasKafka &&
                     draft.jsonText === undefined &&
                     template && (

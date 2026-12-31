@@ -270,7 +270,7 @@ async fn session(network: &Network, id: &str) -> Result<Arc<Session>, String> {
         .ok_or("连接不存在".into())
 }
 async fn write(app: &EventSink, s: &Session, bytes: &[u8], peer: &str) -> Result<(), String> {
-    write_with_spans(app, s, bytes, peer, None).await
+    write_with_spans(app, s, bytes, peer, None, None).await
 }
 async fn write_with_spans(
     app: &EventSink,
@@ -278,12 +278,21 @@ async fn write_with_spans(
     bytes: &[u8],
     peer: &str,
     spans: Option<&[packet::Span]>,
+    kafka_partition: Option<i32>,
 ) -> Result<(), String> {
     if bytes.is_empty() || bytes.len() > MAX_PACKET {
         return Err("发送内容须为 1 字节至 1 MiB".into());
     }
     let wire = transport_bytes(bytes, s.config.transmit_format);
-    write_wire(app, s, &wire, peer, spans.map(|spans| (bytes, spans))).await
+    write_wire(
+        app,
+        s,
+        &wire,
+        peer,
+        spans.map(|spans| (bytes, spans)),
+        kafka_partition,
+    )
+    .await
 }
 // Replay already contains the exact on-wire bytes. Never wrap it in Base64 again.
 async fn write_wire(
@@ -292,6 +301,7 @@ async fn write_wire(
     bytes: &[u8],
     peer: &str,
     packet: Option<(&[u8], &[packet::Span])>,
+    kafka_partition: Option<i32>,
 ) -> Result<(), String> {
     if bytes.is_empty() || bytes.len() > MAX_WIRE_PACKET {
         return Err("网络报文超过编码后长度上限".into());
@@ -314,7 +324,7 @@ async fn write_wire(
             .ok_or("Kafka 连接未就绪")?;
         let sending = tokio::time::timeout(
             Duration::from_millis(s.config.timeout_ms),
-            producer.send(s.config.kafka_topic.clone(), bytes.to_vec()),
+            producer.send(s.config.kafka_topic.clone(), bytes.to_vec(), kafka_partition),
         );
         tokio::select! {
             _ = s.cancel.cancelled() => return Err("连接已关闭".into()),
@@ -1233,7 +1243,7 @@ pub async fn send_once(
     let s = session(&network, &id).await?;
     let sequence = network.sequence.fetch_add(1, Ordering::Relaxed);
     let (bytes, spans) = prepared_payload(&payload, sequence)?;
-    write_with_spans(&app, &s, &bytes, &peer, spans.as_deref()).await
+    write_with_spans(&app, &s, &bytes, &peer, spans.as_deref(), None).await
 }
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1253,6 +1263,8 @@ pub struct JobRequest {
     pub duration_ms: Option<u64>,
     #[serde(default)]
     pub frames: Vec<ReplayFrame>,
+    #[serde(default)]
+    pub kafka_partition: Option<i32>,
 }
 #[tauri::command]
 pub async fn start_job(
@@ -1297,6 +1309,12 @@ async fn launch_job(
         None
     };
     let s = session(&network, &request.id).await?;
+    if request
+        .kafka_partition
+        .is_some_and(|id| id < 0 || s.config.protocol != "kafka")
+    {
+        return Err("固定分区仅适用于 Kafka，且分区号须为非负整数".into());
+    }
     let cancel = s.cancel.child_token();
     {
         let mut jobs = network.jobs.lock().await;
@@ -1357,10 +1375,17 @@ async fn launch_job(
                         s.job_elapsed_ms.store(elapsed_ms, Ordering::Relaxed);
                         let send = async {
                             if request.frames.is_empty() {
-                                write_with_spans(&app, &s, &bytes, &request.peer, spans.as_deref())
-                                    .await
+                                write_with_spans(
+                                    &app,
+                                    &s,
+                                    &bytes,
+                                    &request.peer,
+                                    spans.as_deref(),
+                                    request.kafka_partition,
+                                )
+                                .await
                             } else {
-                                write_wire(&app, &s, &bytes, &request.peer, None).await
+                                write_wire(&app, &s, &bytes, &request.peer, None, request.kafka_partition).await
                             }
                         };
                         tokio::select! {_=cancel.cancelled()=>break,r=send=>r}
@@ -1646,7 +1671,7 @@ mod tests {
         config.kafka_password = "local-test-only".into();
         let sender = KafkaSender::connect(vec![addr], &config).await.unwrap();
         sender
-            .send(config.kafka_topic, br#"{"test":"sasl"}"#.to_vec())
+            .send(config.kafka_topic, br#"{"test":"sasl"}"#.to_vec(), None)
             .await
             .unwrap();
     }
@@ -1969,7 +1994,7 @@ mod tests {
         for index in 0..2 {
             let mut original = packet.bytes.clone();
             original[35] = index;
-            write_with_spans(&sink, &session, &original, "", Some(&packet.spans))
+            write_with_spans(&sink, &session, &original, "", Some(&packet.spans), None)
                 .await
                 .unwrap();
             let sent = event(&mut events, "tx").await;
@@ -1986,7 +2011,7 @@ mod tests {
             assert_eq!(sent.tx_bytes, (u64::from(index) + 1) * 18593);
             replay = sent.bytes;
         }
-        write_wire(&sink, &session, &replay, "", None)
+        write_wire(&sink, &session, &replay, "", None, None)
             .await
             .unwrap();
         let sent = event(&mut events, "tx").await;
@@ -2078,7 +2103,7 @@ mod tests {
             children: vec![],
             unit_length: None,
         }];
-        write_with_spans(&sink, &session, &[0xaa, 1], "", Some(&spans))
+        write_with_spans(&sink, &session, &[0xaa, 1], "", Some(&spans), None)
             .await
             .unwrap();
         let sent = event(&mut events, "tx").await;

@@ -603,6 +603,8 @@
   "用例发送间隔": "Case interval",
   "发送次数（0 为持续）": "Send count (0 for continuous)",
   "用例发送次数": "Case send count",
+  "Kafka 分区": "Kafka partition",
+  "留空自动分配": "Leave blank for automatic routing",
   "Kafka 列车号 train_id": "Kafka train_id",
   "由上方多列车模拟自动生成（补齐 5 位）": "Generated from the fleet (5 digits)",
   "批量车号会逐车补齐为 5 位写入 train_id。": "Train numbers are padded to five digits.",

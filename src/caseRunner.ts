@@ -376,6 +376,10 @@ export class CaseRunner {
               ...(run.item.scenario && !run.item.scenario.repeat
                 ? { durationMs: scenarioDuration(run.item.scenario) }
                 : {}),
+              ...(run.connection.protocol === "kafka" &&
+              run.item.kafkaPartition !== undefined
+                ? { kafkaPartition: run.item.kafkaPartition }
+                : {}),
               frames: [],
             },
           });

@@ -551,6 +551,14 @@ pub fn validate_case(
     if connection_ids.first().and_then(Value::as_str) != Some(connection_id) {
         return Err("connectionId 必须等于 connectionIds 的第一个地址。".into());
     }
+    if let Some(partition) = map.get("kafkaPartition") {
+        if !partition
+            .as_i64()
+            .is_some_and(|id| (0..=i64::from(i32::MAX)).contains(&id))
+        {
+            return Err("Kafka 分区须为 0 至 2147483647 的整数。".into());
+        }
+    }
     let interval = map
         .get("intervalMs")
         .and_then(Value::as_i64)

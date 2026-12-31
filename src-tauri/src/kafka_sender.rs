@@ -129,21 +129,38 @@ impl KafkaSender {
         Ok(Self::Plain(Arc::new(Mutex::new(producer))))
     }
 
-    pub async fn send(self, topic: String, value: Vec<u8>) -> Result<(), String> {
+    pub async fn send(
+        self,
+        topic: String,
+        value: Vec<u8>,
+        target_partition: Option<i32>,
+    ) -> Result<(), String> {
         match self {
             Self::Plain(producer) => tokio::task::spawn_blocking(move || {
+                let mut record = PlainRecord::from_value(&topic, value.as_slice());
+                if let Some(id) = target_partition {
+                    record = record.with_partition(id);
+                }
                 producer
                     .lock()
                     .map_err(|_| "Kafka 连接无效".to_owned())?
-                    .send(&PlainRecord::from_value(&topic, value.as_slice()))
+                    .send(&record)
                     .map_err(|e| format!("Kafka 发送失败：{e}"))
             })
             .await
             .map_err(|e| e.to_string())?,
             Self::Authenticated(producer) => {
-                let index =
-                    producer.next.fetch_add(1, Ordering::Relaxed) % producer.partitions.len();
-                let (id, cell) = &producer.partitions[index];
+                let (id, cell) = if let Some(id) = target_partition {
+                    producer
+                        .partitions
+                        .iter()
+                        .find(|(partition, _)| *partition == id)
+                        .ok_or_else(|| format!("Kafka Topic {topic} 不存在分区 {id}"))?
+                } else {
+                    let index =
+                        producer.next.fetch_add(1, Ordering::Relaxed) % producer.partitions.len();
+                    &producer.partitions[index]
+                };
                 let partition = cell
                     .get_or_try_init(|| {
                         producer

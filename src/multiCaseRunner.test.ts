@@ -177,6 +177,7 @@ describe("multi-address case execution", () => {
     s.connections[1].kafkaTopic = "train-signals";
     s.connections[1].kafkaProjectId = "A8S";
     s.item.intervalMs = 500;
+    s.item.kafkaPartition = 0;
     s.item.variables = { trainNumber: "39" };
     const firstKey = s.definitions[0].key;
     s.item.signals = { [firstKey]: "1" };
@@ -214,6 +215,8 @@ describe("multi-address case execution", () => {
     expect(tcpReq.payload.mode).toBe("builder");
     expect(kafkaReq.payload.mode).toBe("kafka-signals");
     expect(kafkaReq.intervalMs).toBe(500);
+    expect(kafkaReq).toHaveProperty("kafkaPartition", 0);
+    expect(tcpReq).not.toHaveProperty("kafkaPartition");
     const kafkaJson = JSON.parse(kafkaReq.payload.value);
     expect(kafkaJson.train_id).toBe("00039");
     expect(kafkaJson.p_id).toBe("A8S");

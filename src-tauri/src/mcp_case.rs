@@ -94,6 +94,7 @@ pub fn list_projects(workspace: &Value) -> Result<Value, String> {
                     "id": c.get("id"),
                     "name": c.get("name"),
                     "intervalMs": c.get("intervalMs"),
+                    "kafkaPartition": c.get("kafkaPartition"),
                     "count": c.get("count"),
                     "signalCount": c.get("signals").and_then(Value::as_object).map(Map::len).unwrap_or(0),
                     "jsonMode": c.get("jsonText").is_some_and(|v| !v.is_null()),
@@ -161,6 +162,7 @@ pub fn list_cases(workspace: &Value, args: &Map<String, Value>) -> Result<Value,
                         "connectionId": c.get("connectionId"),
                         "connectionIds": c.get("connectionIds"),
                         "intervalMs": c.get("intervalMs"),
+                        "kafkaPartition": c.get("kafkaPartition"),
                         "count": c.get("count"),
                         "trainNumber": c.get("trainNumber"),
                         "signalCount": c.get("signals").and_then(Value::as_object).map(Map::len).unwrap_or(0),
@@ -481,6 +483,7 @@ fn case_from_args(
         "schedule",
         "scenario",
         "generatorOffsetMinutes",
+        "kafkaPartition",
     ] {
         if let Some(value) = args.get(key) {
             if !value.is_null() {
@@ -598,6 +601,7 @@ fn update_case_at(
         "schedule",
         "scenario",
         "generatorOffsetMinutes",
+        "kafkaPartition",
     ] {
         if let Some(value) = patch.get(key) {
             if value.is_null() {
