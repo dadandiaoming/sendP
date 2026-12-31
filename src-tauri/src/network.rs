@@ -663,13 +663,7 @@ pub async fn open_connection(
     )
     .await
 }
-async fn open_session(
-    app: EventSink,
-    network: &Network,
-    config: ConnectionConfig,
-    not_before: Option<u64>,
-    stop_at: Option<u64>,
-) -> Result<(), String> {
+fn validate_connection_config(config: &ConnectionConfig) -> Result<(), String> {
     if config.protocol != "websocket" && config.protocol != "kafka" {
         config.framing.validate()?;
     }
@@ -683,7 +677,7 @@ async fn open_session(
         return Err("超时须在 100..120000 ms".into());
     }
     if config.protocol == "kafka" {
-        parse_kafka_brokers(&config)?;
+        parse_kafka_brokers(config)?;
         validate_kafka_topic(&config.kafka_topic)?;
         if config.kafka_security_protocol == SecurityProtocol::SaslPlaintext
             && (config.kafka_username.trim().is_empty()
@@ -713,6 +707,134 @@ async fn open_session(
             return Err("自动回复内容不能为空".into());
         }
     }
+    Ok(())
+}
+
+/// Test-only connection probe used by the project settings "测试连接" button.
+/// It performs a real handshake/connect where possible but never writes data.
+#[tauri::command]
+pub async fn test_connection(config: ConnectionConfig) -> Result<String, String> {
+    validate_connection_config(&config)?;
+    let timeout = Duration::from_millis(config.timeout_ms);
+    let started = std::time::Instant::now();
+    match config.protocol.as_str() {
+        "kafka" => {
+            let brokers = parse_kafka_brokers(&config)?;
+            let broker_count = brokers.len();
+            let broker_list = brokers.join(", ");
+            let probe = tokio::time::timeout(timeout, crate::kafka_sender::probe(brokers, &config))
+                .await
+                .map_err(|_| format!("Kafka 连接超时（{} ms）", config.timeout_ms))??;
+            let auth = if config.kafka_security_protocol == SecurityProtocol::SaslPlaintext {
+                "SASL/PLAIN 认证通过"
+            } else {
+                "PLAINTEXT 无需认证"
+            };
+            Ok(format!(
+                "Kafka 连接成功（{}）：{auth}，Topic「{}」存在，共 {} 个分区，{} 个 Broker 地址（{broker_list}），耗时 {} ms。注意：此测试不写入消息，若仍无法发送请检查账号的 Write 权限与消息格式。",
+                if broker_count > 1 { "集群" } else { "单节点" },
+                config.kafka_topic,
+                probe.partitions,
+                broker_count,
+                started.elapsed().as_millis()
+            ))
+        }
+        "websocket" => {
+            let url = config.websocket_url.trim();
+            let result = tokio::time::timeout(
+                timeout,
+                tokio_tungstenite::connect_async_with_config(
+                    url,
+                    Some(
+                        WebSocketConfig::default()
+                            .max_message_size(Some(MAX_PACKET))
+                            .max_frame_size(Some(MAX_PACKET)),
+                    ),
+                    false,
+                ),
+            )
+            .await
+            .map_err(|_| format!("WebSocket 连接超时（{} ms）", config.timeout_ms))?;
+            match result {
+                Ok((mut stream, _)) => {
+                    let _ = tokio::time::timeout(
+                        Duration::from_millis(200),
+                        stream.send(Message::Close(None)),
+                    )
+                    .await;
+                    Ok(format!(
+                        "WebSocket 连接成功：{url}，耗时 {} ms",
+                        started.elapsed().as_millis()
+                    ))
+                }
+                Err(error) => Err(format!("WebSocket 连接失败：{error}")),
+            }
+        }
+        "tcp-client" => {
+            let address = format!("{}:{}", config.host.trim(), config.port);
+            let result = tokio::time::timeout(
+                timeout,
+                tokio::net::TcpStream::connect((config.host.trim(), config.port)),
+            )
+            .await
+            .map_err(|_| format!("TCP 连接超时（{} ms）：{address}", config.timeout_ms))?;
+            match result {
+                Ok(stream) => {
+                    let peer = stream.peer_addr().map(|p| p.to_string()).unwrap_or(address);
+                    Ok(format!(
+                        "TCP 连接成功：{peer}，耗时 {} ms",
+                        started.elapsed().as_millis()
+                    ))
+                }
+                Err(error) => Err(format!("TCP 连接失败：{error}")),
+            }
+        }
+        "tcp-server" => {
+            let local = format!(
+                "{}:{}",
+                bracket(config.local_host.trim()),
+                config.local_port
+            );
+            match TcpListener::bind(&local).await {
+                Ok(listener) => {
+                    let bound = listener
+                        .local_addr()
+                        .map(|a| a.to_string())
+                        .unwrap_or(local);
+                    Ok(format!("本地端口可正常监听：{bound}"))
+                }
+                Err(error) => Err(format!("本地端口监听失败：{error}")),
+            }
+        }
+        "udp" => {
+            let local = format!(
+                "{}:{}",
+                bracket(config.local_host.trim()),
+                config.local_port
+            );
+            match UdpSocket::bind(&local).await {
+                Ok(socket) => {
+                    let bound = socket.local_addr().map(|a| a.to_string()).unwrap_or(local);
+                    let target = format!("{}:{}", config.host.trim(), config.port);
+                    Ok(format!(
+                        "UDP 本地套接字可用：{bound}；目标地址已填写：{target}（UDP 不建立连接，未发送测试报文）"
+                    ))
+                }
+                Err(error) => Err(format!("UDP 本地端口绑定失败：{error}")),
+            }
+        }
+        _ => Err("未知协议".into()),
+    }
+}
+
+async fn open_session(
+    app: EventSink,
+    network: &Network,
+    config: ConnectionConfig,
+    not_before: Option<u64>,
+    stop_at: Option<u64>,
+) -> Result<(), String> {
+    validate_connection_config(&config)?;
     let s = Arc::new(Session {
         config: config.clone(),
         cancel: CancellationToken::new(),
@@ -2014,6 +2136,56 @@ mod tests {
         p.mode = "hex".into();
         p.value = "AA 55".into();
         assert_eq!(payload_bytes(&p, 0).unwrap(), vec![0xaa, 0x55, 0]);
+    }
+    #[tokio::test]
+    async fn connection_probe_tests_tcp_udp_listener_and_kafka_validation() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let accept = tokio::spawn(async move {
+            let _ = listener.accept().await;
+        });
+        let mut tcp = make_session("tcp-client", "127.0.0.1".into(), addr.port())
+            .config
+            .clone();
+        tcp.replies.clear();
+        assert!(test_connection(tcp.clone())
+            .await
+            .unwrap()
+            .contains("TCP 连接成功"));
+        accept.await.unwrap();
+
+        let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let closed_addr = closed.local_addr().unwrap();
+        drop(closed);
+        tcp.port = closed_addr.port();
+        tcp.timeout_ms = 300;
+        assert!(test_connection(tcp)
+            .await
+            .unwrap_err()
+            .contains("TCP 连接失败"));
+
+        let mut kafka = make_session("kafka", String::new(), 0).config.clone();
+        kafka.kafka_brokers = "127.0.0.1:9092".into();
+        kafka.kafka_topic = "Test".into();
+        kafka.kafka_security_protocol = SecurityProtocol::SaslPlaintext;
+        kafka.kafka_username = "admin".into();
+        kafka.kafka_password.clear();
+        assert!(test_connection(kafka)
+            .await
+            .unwrap_err()
+            .contains("用户名和密码"));
+
+        let mut udp = make_session("udp", "127.0.0.1".into(), 9000).config.clone();
+        udp.replies.clear();
+        udp.local_port = 0;
+        assert!(test_connection(udp).await.unwrap().contains("UDP"));
+
+        let mut server = make_session("tcp-server", "127.0.0.1".into(), 9000)
+            .config
+            .clone();
+        server.replies.clear();
+        server.local_port = 0;
+        assert!(test_connection(server).await.unwrap().contains("监听"));
     }
     #[test]
     fn kafka_brokers_and_topic_validation_covers_cluster_ipv6_and_invalid_inputs() {

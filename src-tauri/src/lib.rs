@@ -109,6 +109,7 @@ pub fn run() {
             network::set_schedule_alarm,
             network::preview_payload,
             network::open_connection,
+            network::test_connection,
             network::close_connection,
             network::send_once,
             network::start_job,

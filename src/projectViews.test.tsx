@@ -169,6 +169,7 @@ describe("project entry and two-area page rendering", () => {
     expect(html).toContain('aria-label="Kafka Topic"');
     expect(html).toContain('aria-label="Kafka 项目标识"');
     expect(html).toContain("train-signals-a8s");
+    expect(html).toContain("测试连接");
     expect(html).not.toContain('aria-label="发送封装"');
     expect(html).not.toContain("NaN");
   });

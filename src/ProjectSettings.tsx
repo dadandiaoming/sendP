@@ -1,5 +1,6 @@
 import { kafkaPassword, setKafkaPassword } from "./kafkaCredentials";
 import { useState } from "react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import ProjectDeleteButton from "./ProjectDeleteButton";
 import type { Dispatch, SetStateAction } from "react";
 import {
@@ -8,6 +9,7 @@ import {
   Check,
   Circle,
   Network,
+  PlugZap,
   Plus,
   Settings2,
   ShieldCheck,
@@ -64,6 +66,11 @@ export default function ProjectSettings({
 }) {
   const [editing, setEditing] = useState(ws.activeConnection);
   const [message, setMessage] = useState("");
+  const [testState, setTestState] = useState<{
+    id: string;
+    status: "testing" | "ok" | "error";
+    message: string;
+  } | null>(null);
   const addresses = ws.connections.filter((c) =>
     project.connectionIds.includes(c.id),
   );
@@ -80,6 +87,7 @@ export default function ProjectSettings({
   }
   function updateConnection(patch: Partial<Connection>) {
     if (!connection || lockedIds.has(connection.id)) return;
+    setTestState(null);
     setWs((old) => ({
       ...old,
       connections: old.connections.map((c) =>
@@ -114,6 +122,47 @@ export default function ProjectSettings({
       ),
     }));
     setEditing(next.id);
+    setTestState(null);
+  }
+  async function testConnection() {
+    if (!connection) return;
+    const issue = connectionIssue(connection);
+    if (issue) {
+      setTestState({
+        id: connection.id,
+        status: "error",
+        message: issue,
+      });
+      return;
+    }
+    if (!isTauri()) {
+      setTestState({
+        id: connection.id,
+        status: "error",
+        message: "连接测试需要在桌面端中使用。",
+      });
+      return;
+    }
+    const id = connection.id;
+    setTestState({ id, status: "testing", message: "正在测试连接…" });
+    try {
+      const result = await invoke<string>("test_connection", {
+        config: {
+          ...connection,
+          ...(connection.protocol === "kafka" &&
+          connection.kafkaSecurityProtocol === "SASL_PLAINTEXT"
+            ? { kafkaPassword: kafkaPassword(connection) }
+            : {}),
+        },
+      });
+      setTestState({ id, status: "ok", message: result });
+    } catch (error) {
+      setTestState({
+        id,
+        status: "error",
+        message: String(error),
+      });
+    }
   }
   const steps = [
     {
@@ -284,6 +333,7 @@ export default function ProjectSettings({
                   className={`address-card ${connection?.id === c.id ? "selected" : ""}`}
                   onClick={() => {
                     setEditing(c.id);
+                    setTestState(null);
                     setWs((old) => ({ ...old, activeConnection: c.id }));
                   }}
                 >
@@ -876,6 +926,33 @@ export default function ProjectSettings({
                       {connectionIssue(connection)}
                     </p>
                   )}
+                  <div className="connection-test-row">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={
+                        lockedIds.has(connection.id) ||
+                        (testState?.id === connection.id &&
+                          testState.status === "testing")
+                      }
+                      onClick={() => void testConnection()}
+                    >
+                      <PlugZap size={14} />
+                      {testState?.id === connection.id &&
+                      testState.status === "testing"
+                        ? "正在测试…"
+                        : "测试连接"}
+                    </Button>
+                    {testState?.id === connection.id && (
+                      <p
+                        className={`connection-test-result ${testState.status === "ok" ? "ok" : "error"}`}
+                        role="status"
+                      >
+                        {testState.message}
+                      </p>
+                    )}
+                  </div>
                   <div className="settings-foot">
                     <Button
                       variant="outline"
