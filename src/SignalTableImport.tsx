@@ -1,3 +1,4 @@
+import { translate as tr } from "./language";
 import SignalBitOffsetWarnings from "./SignalBitOffsetWarnings";
 import { useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
@@ -191,14 +192,16 @@ export default function SignalTableImport({
         <div>
           <FileSpreadsheet size={20} />
           <div>
-            <h2>项目 Excel 点表</h2>
+            <h2>{tr("项目 Excel 点表")}</h2>
             <p>
               {template.signalTable
-                ? `${template.signalTable.sourceFile} · ${template.signalTable.sheet} · ${template.signalTable.signalCount} 个信号${template.signalTable.fullTable ? "（多包全量表 · Kafka JSON）" : ""}`
-                : "请先上传 Excel 信号表，再选择 Sheet 并映射列。支持单包字节组包与多包全量表 Kafka JSON 发送。"}
+                ? `${template.signalTable.sourceFile} · ${template.signalTable.sheet} · ${template.signalTable.signalCount} 个信号${template.signalTable.fullTable ? tr("（多包全量表 · Kafka JSON）") : ""}`
+                : tr(
+                    "请先上传 Excel 信号表，再选择 Sheet 并映射列。支持单包字节组包与多包全量表 Kafka JSON 发送。",
+                  )}
             </p>
             <label className="col-span-full">
-              导入用途
+              {tr("导入用途")}
               <Select
                 disabled={busy || locked}
                 value={fullTableMode ? "full" : "binary"}
@@ -207,17 +210,28 @@ export default function SignalTableImport({
                   invalidate();
                 }}
               >
-                <SelectTrigger aria-label="点表导入用途" className="w-full">
+                <SelectTrigger
+                  aria-label={tr("点表导入用途")}
+                  className="w-full"
+                >
                   {fullTableMode
-                    ? "多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）"
-                    : "单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）"}
+                    ? tr(
+                        "多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）",
+                      )
+                    : tr(
+                        "单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）",
+                      )}
                 </SelectTrigger>
                 <SelectContent position="popper" align="start">
                   <SelectItem value="binary">
-                    单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）
+                    {tr(
+                      "单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）",
+                    )}
                   </SelectItem>
                   <SelectItem value="full">
-                    多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）
+                    {tr(
+                      "多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）",
+                    )}
                   </SelectItem>
                 </SelectContent>
               </Select>
@@ -230,7 +244,7 @@ export default function SignalTableImport({
           disabled={!isTauri() || busy || locked}
         >
           <Upload size={14} />
-          {busy ? "处理中…" : "导入 / 更换 Excel"}
+          {busy ? tr("处理中…") : tr("导入 / 更换 Excel")}
         </Button>
       </div>
       <input
@@ -246,12 +260,12 @@ export default function SignalTableImport({
       />
       {!isTauri() && (
         <p className="help-text">
-          请在桌面应用中导入 .xlsx / .xls（最大16 MiB）。
+          {tr("请在桌面应用中导入 .xlsx / .xls（最大16 MiB）。")}
         </p>
       )}
       {locked && (
         <p className="help-text">
-          请先停止当前项目任务并关闭连接，再更换点表。
+          {tr("请先停止当前项目任务并关闭连接，再更换点表。")}
         </p>
       )}
       {!!sheets.length && (
@@ -260,13 +274,14 @@ export default function SignalTableImport({
           className="point-import-form"
           onChange={invalidate}
         >
-          <legend>1. 选择 Sheet 与表头</legend>
+          <legend>{tr("1. 选择 Sheet 与表头")}</legend>
           <p className="help-text">
-            {file} · 只导入所选 Sheet 的数据，切换 Sheet 后会重新识别列映射。
+            {file}{" "}
+            {tr("· 只导入所选 Sheet 的数据，切换 Sheet 后会重新识别列映射。")}
           </p>
           <div className="point-import-grid">
             <label>
-              工作表（Sheet）
+              {tr("工作表（Sheet）")}
               <Select
                 disabled={busy || locked}
                 value={sheet}
@@ -279,20 +294,20 @@ export default function SignalTableImport({
                   setColumns(mapColumns(chosen.preview[best.row - 1] ?? []));
                 }}
               >
-                <SelectTrigger aria-label="点表工作表" className="w-full">
+                <SelectTrigger aria-label={tr("点表工作表")} className="w-full">
                   {sheet}
                 </SelectTrigger>
                 <SelectContent position="popper" align="start">
                   {sheets.map((s) => (
                     <SelectItem key={s.name} value={s.name}>
-                      {s.name} · {s.rows} 行
+                      {s.name} · {s.rows} {tr("行")}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </label>
             <label>
-              表头行（从1开始）
+              {tr("表头行（从1开始）")}
               <Input
                 type="number"
                 min={1}
@@ -310,7 +325,7 @@ export default function SignalTableImport({
               />
             </label>
             <label className="col-span-full">
-              导入用途
+              {tr("导入用途")}
               <Select
                 disabled={busy || locked}
                 value={fullTableMode ? "full" : "binary"}
@@ -319,17 +334,28 @@ export default function SignalTableImport({
                   invalidate();
                 }}
               >
-                <SelectTrigger aria-label="点表导入用途" className="w-full">
+                <SelectTrigger
+                  aria-label={tr("点表导入用途")}
+                  className="w-full"
+                >
                   {fullTableMode
-                    ? "多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）"
-                    : "单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）"}
+                    ? tr(
+                        "多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）",
+                      )
+                    : tr(
+                        "单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）",
+                      )}
                 </SelectTrigger>
                 <SelectContent position="popper" align="start">
                   <SelectItem value="binary">
-                    单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）
+                    {tr(
+                      "单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）",
+                    )}
                   </SelectItem>
                   <SelectItem value="full">
-                    多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）
+                    {tr(
+                      "多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）",
+                    )}
                   </SelectItem>
                 </SelectContent>
               </Select>
@@ -337,23 +363,23 @@ export default function SignalTableImport({
           </div>
           {!validHeader && (
             <p className="console-error" role="alert">
-              请选择前 30 行内有效的表头行，表头下方须有数据。
+              {tr("请选择前 30 行内有效的表头行，表头下方须有数据。")}
             </p>
           )}
           {validHeader && (
             <div
               className="point-preview point-source-preview"
               tabIndex={0}
-              aria-label="所选 Sheet 数据预览，可滚动"
+              aria-label={tr("所选 Sheet 数据预览，可滚动")}
             >
               <table>
                 <caption>
-                  源数据预览 · {sheet} · {current?.rows} 行 / {current?.columns}{" "}
-                  列（显示表头及后 5 行）
+                  {tr("源数据预览 ·")} {sheet} · {current?.rows} {tr("行 /")}{" "}
+                  {current?.columns} {tr("列（显示表头及后 5 行）")}
                 </caption>
                 <thead>
                   <tr>
-                    <th scope="col">Excel 行号</th>
+                    <th scope="col">{tr("Excel 行号")}</th>
                     {headers.map((_, i) => (
                       <th scope="col" key={i}>
                         {sourceLabel(i)}
@@ -373,7 +399,7 @@ export default function SignalTableImport({
                 </tbody>
               </table>
               <label className="col-span-full">
-                导入用途
+                {tr("导入用途")}
                 <Select
                   disabled={busy || locked}
                   value={fullTableMode ? "full" : "binary"}
@@ -382,17 +408,28 @@ export default function SignalTableImport({
                     invalidate();
                   }}
                 >
-                  <SelectTrigger aria-label="点表导入用途" className="w-full">
+                  <SelectTrigger
+                    aria-label={tr("点表导入用途")}
+                    className="w-full"
+                  >
                     {fullTableMode
-                      ? "多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）"
-                      : "单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）"}
+                      ? tr(
+                          "多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）",
+                        )
+                      : tr(
+                          "单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）",
+                        )}
                   </SelectTrigger>
                   <SelectContent position="popper" align="start">
                     <SelectItem value="binary">
-                      单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）
+                      {tr(
+                        "单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）",
+                      )}
                     </SelectItem>
                     <SelectItem value="full">
-                      多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）
+                      {tr(
+                        "多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）",
+                      )}
                     </SelectItem>
                   </SelectContent>
                 </Select>
@@ -400,25 +437,29 @@ export default function SignalTableImport({
             </div>
           )}
           <details open>
-            <summary>2. 映射 Excel 列到信号字段（* 必填）</summary>
+            <summary>{tr("2. 映射 Excel 列到信号字段（* 必填）")}</summary>
             <p className="help-text">
               {fullTableMode
-                ? "已按表头自动匹配。全量表模式仅需映射信号 VID，建议同时映射默认值、项目号、包 ID、信号名称、数据类型和子系统。"
-                : "已按表头自动匹配，可逐项修改。包 ID 必须映射；位偏移未映射或为空时按 0 校验。"}
+                ? tr(
+                    "已按表头自动匹配。全量表模式仅需映射信号 VID，建议同时映射默认值、项目号、包 ID、信号名称、数据类型和子系统。",
+                  )
+                : tr(
+                    "已按表头自动匹配，可逐项修改。包 ID 必须映射；位偏移未映射或为空时按 0 校验。",
+                  )}
             </p>
             <div className="point-preview point-column-mapping">
               <table>
                 <thead>
                   <tr>
-                    <th scope="col">目标信号字段</th>
-                    <th scope="col">Excel 来源列</th>
-                    <th scope="col">来源数据示例（前 3 行）</th>
+                    <th scope="col">{tr("目标信号字段")}</th>
+                    <th scope="col">{tr("Excel 来源列")}</th>
+                    <th scope="col">{tr("来源数据示例（前 3 行）")}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {(Object.keys(columnLabels) as ColumnKey[]).map((key) => (
                     <tr key={key}>
-                      <th scope="row">{columnLabels[key]}</th>
+                      <th scope="row">{tr(columnLabels[key])}</th>
                       <td>
                         <Select
                           disabled={busy || locked || !validHeader}
@@ -439,7 +480,7 @@ export default function SignalTableImport({
                         >
                           <SelectTrigger
                             className="w-full"
-                            aria-label={`映射${columnLabels[key]}`}
+                            aria-label={`映射${tr(columnLabels[key])}`}
                             aria-invalid={
                               activeRequiredColumns.includes(key) &&
                               columns[key] == null
@@ -448,11 +489,13 @@ export default function SignalTableImport({
                             <span>
                               {columns[key] != null
                                 ? sourceLabel(columns[key]!)
-                                : "未映射"}
+                                : tr("未映射")}
                             </span>
                           </SelectTrigger>
                           <SelectContent position="popper" align="start">
-                            <SelectItem value="unmapped">未映射</SelectItem>
+                            <SelectItem value="unmapped">
+                              {tr("未映射")}
+                            </SelectItem>
                             {headers.map((_, i) => (
                               <SelectItem key={i} value={String(i)}>
                                 {sourceLabel(i)}
@@ -474,7 +517,7 @@ export default function SignalTableImport({
                 </tbody>
               </table>
               <label className="col-span-full">
-                导入用途
+                {tr("导入用途")}
                 <Select
                   disabled={busy || locked}
                   value={fullTableMode ? "full" : "binary"}
@@ -483,17 +526,28 @@ export default function SignalTableImport({
                     invalidate();
                   }}
                 >
-                  <SelectTrigger aria-label="点表导入用途" className="w-full">
+                  <SelectTrigger
+                    aria-label={tr("点表导入用途")}
+                    className="w-full"
+                  >
                     {fullTableMode
-                      ? "多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）"
-                      : "单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）"}
+                      ? tr(
+                          "多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）",
+                        )
+                      : tr(
+                          "单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）",
+                        )}
                   </SelectTrigger>
                   <SelectContent position="popper" align="start">
                     <SelectItem value="binary">
-                      单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）
+                      {tr(
+                        "单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）",
+                      )}
                     </SelectItem>
                     <SelectItem value="full">
-                      多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）
+                      {tr(
+                        "多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）",
+                      )}
                     </SelectItem>
                   </SelectContent>
                 </Select>
@@ -501,18 +555,18 @@ export default function SignalTableImport({
             </div>
             {!!missingColumns.length && (
               <p className="console-error">
-                请映射必填列：
+                {tr("请映射必填列：")}
                 {missingColumns
-                  .map((key) => columnLabels[key].replace(" *", ""))
+                  .map((key) => tr(columnLabels[key]).replace(" *", ""))
                   .join("、")}
               </p>
             )}
           </details>
           <details>
-            <summary>3. 编码、筛选与载荷设置</summary>
+            <summary>{tr("3. 编码、筛选与载荷设置")}</summary>
             <div className="point-import-grid">
               <label>
-                偏移含义
+                {tr("偏移含义")}
                 <Select
                   disabled={busy || locked}
                   value={relative ? "relative" : "absolute"}
@@ -523,21 +577,21 @@ export default function SignalTableImport({
                 >
                   <SelectTrigger className="w-full">
                     {relative
-                      ? "载荷内相对偏移（从0开始）"
-                      : "整帧绝对偏移（从0开始）"}
+                      ? tr("载荷内相对偏移（从0开始）")
+                      : tr("整帧绝对偏移（从0开始）")}
                   </SelectTrigger>
                   <SelectContent position="popper" align="start">
                     <SelectItem value="absolute">
-                      整帧绝对偏移（从0开始）
+                      {tr("整帧绝对偏移（从0开始）")}
                     </SelectItem>
                     <SelectItem value="relative">
-                      载荷内相对偏移（从0开始）
+                      {tr("载荷内相对偏移（从0开始）")}
                     </SelectItem>
                   </SelectContent>
                 </Select>
               </label>
               <label>
-                载荷起始偏移
+                {tr("载荷起始偏移")}
                 <Input
                   type="number"
                   min={0}
@@ -547,7 +601,7 @@ export default function SignalTableImport({
                 />
               </label>
               <label>
-                信号字节序
+                {tr("信号字节序")}
                 <Select
                   disabled={busy || locked}
                   value={endian}
@@ -557,27 +611,27 @@ export default function SignalTableImport({
                   }}
                 >
                   <SelectTrigger className="w-full">
-                    {endian === "be" ? "大端 BE" : "小端 LE"}
+                    {endian === "be" ? tr("大端 BE") : tr("小端 LE")}
                   </SelectTrigger>
                   <SelectContent position="popper" align="start">
-                    <SelectItem value="be">大端 BE</SelectItem>
-                    <SelectItem value="le">小端 LE</SelectItem>
+                    <SelectItem value="be">{tr("大端 BE")}</SelectItem>
+                    <SelectItem value="le">{tr("小端 LE")}</SelectItem>
                   </SelectContent>
                 </Select>
               </label>
               <label>
-                载荷长度（字节，可选）
+                {tr("载荷长度（字节，可选）")}
                 <Input
                   type="number"
                   min={1}
                   max={1048576}
                   value={length}
-                  placeholder="根据最大偏移自动计算"
+                  placeholder={tr("根据最大偏移自动计算")}
                   onChange={(e) => setLength(e.target.value)}
                 />
               </label>
               <label>
-                写入的载荷字段
+                {tr("写入的载荷字段")}
                 <Select
                   disabled={busy || locked}
                   value={fieldId || "new-field"}
@@ -590,7 +644,7 @@ export default function SignalTableImport({
                     {fieldId
                       ? (template.fields.find((f) => f.id === fieldId)?.name ??
                         fieldId)
-                      : "新建全量载荷字段"}
+                      : tr("新建全量载荷字段")}
                   </SelectTrigger>
                   <SelectContent position="popper" align="start">
                     {template.fields
@@ -600,28 +654,30 @@ export default function SignalTableImport({
                           {f.name} · {f.id}
                         </SelectItem>
                       ))}
-                    <SelectItem value="new-field">新建全量载荷字段</SelectItem>
+                    <SelectItem value="new-field">
+                      {tr("新建全量载荷字段")}
+                    </SelectItem>
                   </SelectContent>
                 </Select>
               </label>
               <label>
-                项目号筛选（可选）
+                {tr("项目号筛选（可选）")}
                 <Input
                   value={projectFilter}
-                  placeholder="仅导入此项目号"
+                  placeholder={tr("仅导入此项目号")}
                   onChange={(e) => setProjectFilter(e.target.value)}
                 />
               </label>
               <label>
-                包 ID 筛选（可选）
+                {tr("包 ID 筛选（可选）")}
                 <Input
                   value={packageFilter}
-                  placeholder="仅导入此分包"
+                  placeholder={tr("仅导入此分包")}
                   onChange={(e) => setPackageFilter(e.target.value)}
                 />
               </label>
               <label className="col-span-full">
-                导入用途
+                {tr("导入用途")}
                 <Select
                   disabled={busy || locked}
                   value={fullTableMode ? "full" : "binary"}
@@ -630,36 +686,49 @@ export default function SignalTableImport({
                     invalidate();
                   }}
                 >
-                  <SelectTrigger aria-label="点表导入用途" className="w-full">
+                  <SelectTrigger
+                    aria-label={tr("点表导入用途")}
+                    className="w-full"
+                  >
                     {fullTableMode
-                      ? "多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）"
-                      : "单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）"}
+                      ? tr(
+                          "多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）",
+                        )
+                      : tr(
+                          "单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）",
+                        )}
                   </SelectTrigger>
                   <SelectContent position="popper" align="start">
                     <SelectItem value="binary">
-                      单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）
+                      {tr(
+                        "单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）",
+                      )}
                     </SelectItem>
                     <SelectItem value="full">
-                      多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）
+                      {tr(
+                        "多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）",
+                      )}
                     </SelectItem>
                   </SelectContent>
                 </Select>
               </label>
             </div>
             <p className="help-text">
-              默认值不计为导入错误：空白、格式不符或超出类型范围的默认值自动按 0
-              处理；默认位值冲突也按 0 处理并在表格中提示。
+              {tr(
+                "默认值不计为导入错误：空白、格式不符或超出类型范围的默认值自动按 0 处理；默认位值冲突也按 0 处理并在表格中提示。",
+              )}
             </p>
             <p className="help-text">
-              自动长度只覆盖最后一个信号；帧末尾有预留区时请指定完整载荷长度。只导入信号和默认载荷，项目号、帧序号、长度范围及
-              CRC 请在下方报文结构中核对；不同包 ID 具有独立布局时请先筛选分包。
+              {tr(
+                "自动长度只覆盖最后一个信号；帧末尾有预留区时请指定完整载荷长度。只导入信号和默认载荷，项目号、帧序号、长度范围及 CRC 请在下方报文结构中核对；不同包 ID 具有独立布局时请先筛选分包。",
+              )}
             </p>
           </details>
           <Button
             disabled={busy || locked || !validHeader || !!missingColumns.length}
             onClick={() => void inspect()}
           >
-            检查并预览导入结果
+            {tr("检查并预览导入结果")}
           </Button>
         </fieldset>
       )}
@@ -670,14 +739,15 @@ export default function SignalTableImport({
       )}
       {report && (
         <div className="point-import-report">
-          <h3>4. 检查结果与应用</h3>
+          <h3>{tr("4. 检查结果与应用")}</h3>
           <p>
-            {report.signals.length} 个信号
+            {report.signals.length} {tr("个信号")}
             {fullTableMode
-              ? "（多包全量表 · Kafka JSON）"
+              ? tr("（多包全量表 · Kafka JSON）")
               : ` · ${report.payloadLength} 字节载荷`}{" "}
-            · 跳过 {report.skippedRows} 行 · {report.warningCount} 条提示 ·{" "}
-            {report.errorCount} 个错误
+            {tr("· 跳过")} {report.skippedRows} {tr("行 ·")}{" "}
+            {report.warningCount} {tr("条提示 ·")} {report.errorCount}{" "}
+            {tr("个错误")}
           </p>
           <SignalBitOffsetWarnings
             warnings={report.bitOffsetWarnings ?? []}
@@ -696,13 +766,14 @@ export default function SignalTableImport({
             sheet={sheet}
           />
           <p className="help-text">
-            当前项目 {project.cases.length} 个用例：按 VID 和数据类型保留{" "}
-            {migration?.retained} 个已选值 / 生成规则，移除 {migration?.removed}{" "}
-            个不匹配的已选信号。未选择的信号使用新 Excel 默认值。
+            {tr("当前项目")} {project.cases.length}{" "}
+            {tr("个用例：按 VID 和数据类型保留")} {migration?.retained}{" "}
+            {tr("个已选值 / 生成规则，移除")} {migration?.removed}{" "}
+            {tr("个不匹配的已选信号。未选择的信号使用新 Excel 默认值。")}
           </p>
           {!!report.errorCount && (
             <details open>
-              <summary>导入错误（显示前100条）</summary>
+              <summary>{tr("导入错误（显示前100条）")}</summary>
               <ul>
                 {report.errors.map((e, i) => (
                   <li key={i}>{e}</li>
@@ -712,7 +783,9 @@ export default function SignalTableImport({
           )}
           {!!report.warningCount && (
             <details>
-              <summary>导入提示（含默认值、位偏移，显示前100条）</summary>
+              <summary>
+                {tr("导入提示（含默认值、位偏移，显示前100条）")}
+              </summary>
               <ul>
                 {report.warnings.map((e, i) => (
                   <li key={i}>{e}</li>
@@ -725,9 +798,9 @@ export default function SignalTableImport({
               <thead>
                 <tr>
                   <th>VID</th>
-                  <th>名称</th>
-                  <th>类型</th>
-                  <th>字节 / 位</th>
+                  <th>{tr("名称")}</th>
+                  <th>{tr("类型")}</th>
+                  <th>{tr("字节 / 位")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -744,7 +817,7 @@ export default function SignalTableImport({
               </tbody>
             </table>
             <label className="col-span-full">
-              导入用途
+              {tr("导入用途")}
               <Select
                 disabled={busy || locked}
                 value={fullTableMode ? "full" : "binary"}
@@ -753,17 +826,28 @@ export default function SignalTableImport({
                   invalidate();
                 }}
               >
-                <SelectTrigger aria-label="点表导入用途" className="w-full">
+                <SelectTrigger
+                  aria-label={tr("点表导入用途")}
+                  className="w-full"
+                >
                   {fullTableMode
-                    ? "多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）"
-                    : "单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）"}
+                    ? tr(
+                        "多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）",
+                      )
+                    : tr(
+                        "单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）",
+                      )}
                 </SelectTrigger>
                 <SelectContent position="popper" align="start">
                   <SelectItem value="binary">
-                    单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）
+                    {tr(
+                      "单包二进制载荷（TCP / UDP 组包，校验单包字节与位偏移）",
+                    )}
                   </SelectItem>
                   <SelectItem value="full">
-                    多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）
+                    {tr(
+                      "多包全量信号表（Kafka JSON 直发，保留全部包 VID 与默认值）",
+                    )}
                   </SelectItem>
                 </SelectContent>
               </Select>
@@ -805,7 +889,11 @@ export default function SignalTableImport({
               }
             }}
           >
-            {applied ? "已应用到当前项目" : busy ? "保存中…" : "应用到当前项目"}
+            {applied
+              ? tr("已应用到当前项目")
+              : busy
+                ? tr("保存中…")
+                : tr("应用到当前项目")}
           </Button>
         </div>
       )}

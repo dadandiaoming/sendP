@@ -1,3 +1,4 @@
+import { translate as tr, locale } from "./language";
 import CaseSimulation, { scheduleStamp, trainLabel } from "./CaseSimulation";
 import { targetKey, targetName } from "./caseRunner";
 import { validateFleetTargets, remapScenario } from "./simulation";
@@ -68,7 +69,7 @@ type Props = {
   onViewChange: (view: "overview" | "cases" | "values" | "events") => void;
 };
 const stamp = (time?: number) =>
-  time ? new Date(time).toLocaleTimeString("zh-CN", { hour12: false }) : "—";
+  time ? new Date(time).toLocaleTimeString(locale(), { hour12: false }) : "—";
 const bytes = (n: number) =>
   n >= 1048576
     ? `${(n / 1048576).toFixed(1)} MiB`
@@ -249,28 +250,28 @@ export default function ProjectConsole({
   const scheduledCount = scoped.length - unscheduled.length;
   const counts = [
     ...(scheduledCount
-      ? [{ key: "scheduled", label: "已预约", value: scheduledCount }]
+      ? [{ key: "scheduled", label: tr("已预约"), value: scheduledCount }]
       : []),
-    { key: "active", label: "执行中", value: active.length },
+    { key: "active", label: tr("执行中"), value: active.length },
     {
       key: "idle",
-      label: "未运行",
+      label: tr("未运行"),
       value: unscheduled.filter((row) => !row.run).length,
     },
     {
       key: "completed",
-      label: "已完成",
+      label: tr("已完成"),
       value: unscheduled.filter((row) => row.run?.status === "completed")
         .length,
     },
     {
       key: "stopped",
-      label: "已停止",
+      label: tr("已停止"),
       value: unscheduled.filter((row) => row.run?.status === "stopped").length,
     },
     {
       key: "failed",
-      label: "失败",
+      label: tr("失败"),
       value: unscheduled.filter((row) => row.run?.status === "failed").length,
     },
   ];
@@ -359,11 +360,11 @@ export default function ProjectConsole({
   }
   function addCase(p: Project, source?: SendCase) {
     if (p.cases.length >= 1000) {
-      setError("每个项目最多保存 1000 个用例。");
+      setError(tr("每个项目最多保存 1000 个用例。"));
       return;
     }
     if (!p.connectionIds.length) {
-      setError("请先为项目选择一个连接配置。");
+      setError(tr("请先为项目选择一个连接配置。"));
       return;
     }
     const next = source
@@ -395,13 +396,15 @@ export default function ProjectConsole({
         (c) => ids.includes(c.id) && p.connectionIds.includes(c.id),
       );
       if (!t || !ids.length || targets.length !== ids.length)
-        throw new Error("项目报文或用例通信地址不可用，请打开项目设置修复。");
+        throw new Error(
+          tr("项目报文或用例通信地址不可用，请打开项目设置修复。"),
+        );
       if (
         item.jsonText === undefined &&
         (t.signalTable || t.profile === "pma8t-v08") &&
         !metadata.length
       )
-        throw new Error("请等待全量信号表加载完成。");
+        throw new Error(tr("请等待全量信号表加载完成。"));
       const action = timed ? runtime.arm : runtime.start;
       await action(p.id, item, t, targets, definitions.get(t.id) ?? []);
     } catch (e) {
@@ -413,14 +416,14 @@ export default function ProjectConsole({
     try {
       const ids = caseConnectionIds(draft);
       if (!ids.length || ids.some((id) => !project.connectionIds.includes(id)))
-        throw new Error("请选择项目内的连接配置。");
+        throw new Error(tr("请选择项目内的连接配置。"));
       const targets = ws.connections.filter((c) => ids.includes(c.id));
       if (draft.fleet) validateFleetTargets(draft.fleet, targets);
       if (
         draft.jsonText === undefined &&
         targets.some((c) => c.protocol === "websocket")
       )
-        throw new Error("WebSocket 用例请选择 JSON 消息模式。");
+        throw new Error(tr("WebSocket 用例请选择 JSON 消息模式。"));
       const kafkaTargets = targets.filter((c) => c.protocol === "kafka");
       const binaryTargets = targets.filter(
         (c) => c.protocol !== "kafka" && c.protocol !== "websocket",
@@ -432,7 +435,7 @@ export default function ProjectConsole({
           (isTauri() || Object.keys(draft.generators ?? {}).length)
         ) {
           if (!isTauri())
-            throw new Error("动态生成校验需要桌面端，请在桌面应用中保存。");
+            throw new Error(tr("动态生成校验需要桌面端，请在桌面应用中保存。"));
           await invoke("build_packet", {
             request: generatedPayload.packet,
             suffix: "",
@@ -452,7 +455,7 @@ export default function ProjectConsole({
           (isTauri() || Object.keys(draft.generators ?? {}).length)
         ) {
           if (!isTauri())
-            throw new Error("动态生成校验需要桌面端，请在桌面应用中保存。");
+            throw new Error(tr("动态生成校验需要桌面端，请在桌面应用中保存。"));
           await invoke("preview_payload", {
             payload: kafkaPayload,
             sequence: 0,
@@ -520,14 +523,14 @@ export default function ProjectConsole({
             <span className={`status-dot ${active.length ? "live" : ""}`} />
             <strong>{projects[0]?.name}</strong>
             <span>
-              {projects[0]?.connectionIds.length ?? 0} 个通信地址 ·{" "}
-              {rows.length} 个用例
+              {projects[0]?.connectionIds.length ?? 0} {tr("个通信地址 ·")}{" "}
+              {rows.length} {tr("个用例")}
             </span>
           </div>
           <div className="row">
             <Button variant="outline" onClick={exportWorkspace}>
               <Download size={14} />
-              导出配置
+              {tr("导出配置")}
             </Button>
           </div>
         </div>
@@ -536,22 +539,24 @@ export default function ProjectConsole({
         <div role="alert" className="console-error">
           {error || loadError}
           <Button variant="ghost" size="sm" onClick={() => setError("")}>
-            关闭
+            {tr("关闭")}
           </Button>
         </div>
       )}
       {deleteTarget && (
         <div className="console-error" role="alert">
-          删除{deleteTarget.caseId ? "用例" : "项目及其用例"}配置？
+          {tr("删除")}
+          {deleteTarget.caseId ? tr("用例") : tr("项目及其用例")}
+          {tr("配置？")}
           <Button variant="destructive" size="sm" onClick={removeConfirmed}>
-            确认删除
+            {tr("确认删除")}
           </Button>
           <Button
             variant="outline"
             size="sm"
             onClick={() => setDeleteTarget(null)}
           >
-            取消
+            {tr("取消")}
           </Button>
         </div>
       )}
@@ -584,27 +589,31 @@ export default function ProjectConsole({
                   <>
                     <div className="trace-case-identity">
                       <strong>
-                        {observedCase?.item.name ?? "请选择要观察和操作的用例"}
+                        {observedCase?.item.name ??
+                          tr("请选择要观察和操作的用例")}
                       </strong>
                       {observedCase && (
                         <span
                           className={`case-status state-${statusOf(observedCase.run)}`}
                         >
                           {observedCase.plan && !isCaseActive(observedCase.run)
-                            ? "已预约"
-                            : caseStatusNames[statusOf(observedCase.run)]}
+                            ? tr("已预约")
+                            : tr(caseStatusNames[statusOf(observedCase.run)])}
                         </span>
                       )}
-                      <span>最近发送 {stamp(observedCase?.run?.lastTxAt)}</span>
+                      <span>
+                        {tr("最近发送")} {stamp(observedCase?.run?.lastTxAt)}
+                      </span>
                       {observedCase?.plan && (
                         <span>
-                          下次启动 {scheduleStamp(observedCase.plan.startAt)}
+                          {tr("下次启动")}{" "}
+                          {scheduleStamp(observedCase.plan.startAt)}
                         </span>
                       )}
                     </div>
                     {observedCase && (
                       <p className="trace-case-destinations">
-                        发送至：
+                        {tr("发送至：")}
                         {ws.connections
                           .filter((c) =>
                             caseConnectionIds(observedCase.item).includes(c.id),
@@ -614,15 +623,17 @@ export default function ProjectConsole({
                               ? `${c.name}（监听 ${c.localHost}:${c.localPort}，向已连接客户端发送）`
                               : `${c.name}（${connectionaddressSummary(c)}）`,
                           )
-                          .join("、") || "未配置地址"}{" "}
-                        · 间隔 {observedCase.item.intervalMs} ms ·{" "}
+                          .join("、") || tr("未配置地址")}{" "}
+                        {tr("· 间隔")} {observedCase.item.intervalMs} ms ·{" "}
                         {observedCase.item.count
-                          ? `${observedCase.item.count} 次`
-                          : "持续发送"}
+                          ? `${observedCase.item.count}${tr(" 次")}`
+                          : tr("持续发送")}
                       </p>
                     )}
                     <p className="trace-case-help">
-                      启停操作作用于此用例的全部发送地址；下方“观察列车与地址”可多选，一起叠加对比实际信号曲线。
+                      {tr(
+                        "启停操作作用于此用例的全部发送地址；下方“观察列车与地址”可多选，一起叠加对比实际信号曲线。",
+                      )}
                     </p>
                   </>
                 }
@@ -634,14 +645,14 @@ export default function ProjectConsole({
                         disabled={!project}
                       >
                         <Plus size={13} />
-                        新建用例
+                        {tr("新建用例")}
                       </Button>
                     ) : (
                       <Button
                         aria-label={
                           observedCase
-                            ? `${observedCase.item.schedule ? "启用定时" : "启动用例"} ${observedCase.item.name}`
-                            : "启动用例"
+                            ? `${observedCase.item.schedule ? tr("启用定时") : tr("启动用例")} ${observedCase.item.name}`
+                            : tr("启动用例")
                         }
                         disabled={
                           !observedCase ||
@@ -664,12 +675,12 @@ export default function ProjectConsole({
                         {observedCase?.item.schedule ? (
                           <>
                             <CalendarClock size={13} />
-                            启用定时
+                            {tr("启用定时")}
                           </>
                         ) : (
                           <>
                             <Play size={13} />
-                            启动用例
+                            {tr("启动用例")}
                           </>
                         )}
                       </Button>
@@ -678,8 +689,8 @@ export default function ProjectConsole({
                       variant="outline"
                       aria-label={
                         observedCase
-                          ? `${observedCase.plan ? "取消定时并停止" : "停止用例"} ${observedCase.item.name}`
-                          : "停止用例"
+                          ? `${observedCase.plan ? "取消定时并停止" : tr("停止用例")} ${observedCase.item.name}`
+                          : tr("停止用例")
                       }
                       disabled={
                         !observedCase ||
@@ -694,24 +705,24 @@ export default function ProjectConsole({
                       <Square size={13} />
                       {observedCase?.plan
                         ? isCaseActive(observedCase.run)
-                          ? "停止并取消"
-                          : "取消定时"
-                        : "停止用例"}
+                          ? tr("停止并取消")
+                          : tr("取消定时")
+                        : tr("停止用例")}
                     </Button>
                     <Button
                       variant="outline"
                       disabled={!observedCase}
                       aria-label={
                         observedCase
-                          ? `配置用例 ${observedCase.item.name}`
-                          : "配置用例"
+                          ? `${tr("配置用例 ")}${observedCase.item.name}`
+                          : tr("配置用例")
                       }
                       onClick={() =>
                         observedCase &&
                         openCase(observedCase.project, observedCase.item)
                       }
                     >
-                      配置用例
+                      {tr("配置用例")}
                     </Button>
                     <Button
                       variant="outline"
@@ -726,7 +737,7 @@ export default function ProjectConsole({
                         onViewChange("values");
                       }}
                     >
-                      信号值对照
+                      {tr("信号值对照")}
                     </Button>
                   </>
                 }
@@ -765,7 +776,9 @@ export default function ProjectConsole({
             <section className="panel console-cases">
               <div className="panel-heading">
                 <div>
-                  <h2>{view === "overview" ? "用例运行状态" : "发送用例"}</h2>
+                  <h2>
+                    {view === "overview" ? tr("用例运行状态") : tr("发送用例")}
+                  </h2>
                   <span className="subtle">
                     {visible.length} / {scoped.length}
                   </span>
@@ -786,22 +799,22 @@ export default function ProjectConsole({
                   >
                     <Square size={13} />
                     {checked.some((key) => runtime.schedules[key])
-                      ? "停止所选并取消定时"
-                      : "停止所选"}
+                      ? tr("停止所选并取消定时")
+                      : tr("停止所选")}
                   </Button>
                   <Button
                     disabled={!project}
                     onClick={() => project && addCase(project)}
                   >
                     <Plus size={14} />
-                    新建用例
+                    {tr("新建用例")}
                   </Button>
                 </div>
               </div>
               <div className="console-filters">
                 <Input
-                  aria-label="搜索用例"
-                  placeholder="搜索项目或用例名称"
+                  aria-label={tr("搜索用例")}
+                  placeholder={tr("搜索项目或用例名称")}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                 />
@@ -809,11 +822,11 @@ export default function ProjectConsole({
                   value={statusFilter || "all"}
                   onValueChange={(v) => setStatusFilter(v === "all" ? "" : v)}
                 >
-                  <SelectTrigger aria-label="用例状态筛选">
-                    <SelectValue placeholder="全部状态" />
+                  <SelectTrigger aria-label={tr("用例状态筛选")}>
+                    <SelectValue placeholder={tr("全部状态")} />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">全部状态</SelectItem>
+                    <SelectItem value="all">{tr("全部状态")}</SelectItem>
                     {counts.map((c) => (
                       <SelectItem value={c.key} key={c.key}>
                         {c.label}
@@ -823,21 +836,21 @@ export default function ProjectConsole({
                 </Select>
                 <span className="help-text">
                   {project
-                    ? "点击“信号图”切换观察用例；点击用例名称配置发送参数"
-                    : "选择具体项目后可配置连接并新建用例"}
+                    ? tr("点击“信号图”切换观察用例；点击用例名称配置发送参数")
+                    : tr("选择具体项目后可配置连接并新建用例")}
                 </span>
               </div>
               <div className="console-table-scroll">
                 <table className="console-table">
                   <thead>
                     <tr>
-                      <th>选择</th>
-                      <th>用例 / 项目</th>
-                      <th>连接协议</th>
-                      <th>状态</th>
-                      <th>覆盖信号</th>
-                      <th>发送 / 接收</th>
-                      <th>操作</th>
+                      <th>{tr("选择")}</th>
+                      <th>{tr("用例 / 项目")}</th>
+                      <th>{tr("连接协议")}</th>
+                      <th>{tr("状态")}</th>
+                      <th>{tr("覆盖信号")}</th>
+                      <th>{tr("发送 / 接收")}</th>
+                      <th>{tr("操作")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -861,7 +874,7 @@ export default function ProjectConsole({
                             <td>
                               <input
                                 type="checkbox"
-                                aria-label={`选择用例 ${row.item.name}`}
+                                aria-label={`${tr("选择用例 ")}${row.item.name}`}
                                 checked={checked.includes(row.key)}
                                 onChange={(e) => {
                                   const next = e.target.checked
@@ -884,7 +897,7 @@ export default function ProjectConsole({
                                 {row.item.name}
                               </button>
                               <small>
-                                {row.project.name} · 列车{" "}
+                                {row.project.name} {tr("· 列车")}{" "}
                                 {trainLabel(
                                   row.item,
                                   template?.variables.trainNumber,
@@ -897,9 +910,10 @@ export default function ProjectConsole({
                                   caseConnectionIds(row.item).includes(c.id),
                                 )
                                 .map((c) => c.name)
-                                .join("、") || "地址已删除"}
+                                .join("、") || tr("地址已删除")}
                               <small>
-                                {caseConnectionIds(row.item).length} 个地址
+                                {caseConnectionIds(row.item).length}{" "}
+                                {tr("个地址")}
                               </small>
                             </td>
                             <td>
@@ -907,17 +921,18 @@ export default function ProjectConsole({
                                 className={`case-status state-${statusOf(row.run)}`}
                               >
                                 {row.plan && !isCaseActive(row.run)
-                                  ? "已预约"
-                                  : caseStatusNames[statusOf(row.run)]}
+                                  ? tr("已预约")
+                                  : tr(caseStatusNames[statusOf(row.run)])}
                               </span>
                               {row.plan && (
                                 <small>
-                                  下次 {scheduleStamp(row.plan.startAt)}
+                                  {tr("下次")} {scheduleStamp(row.plan.startAt)}
                                 </small>
                               )}
                               {row.item.scenario && (
                                 <small>
-                                  场景 · {row.item.scenario.stages.length} 阶段
+                                  {tr("场景 ·")}{" "}
+                                  {row.item.scenario.stages.length} {tr("阶段")}
                                 </small>
                               )}
                             </td>
@@ -927,7 +942,7 @@ export default function ProjectConsole({
                                 : Object.keys(row.item.signals).length}
                               <small>
                                 {row.item.intervalMs} ms ·{" "}
-                                {row.item.count || "持续"} 次
+                                {row.item.count || tr("持续")} {tr("次")}
                               </small>
                             </td>
                             <td className="mono">
@@ -954,12 +969,12 @@ export default function ProjectConsole({
                                   {row.item.schedule ? (
                                     <>
                                       <CalendarClock size={12} />
-                                      启用定时
+                                      {tr("启用定时")}
                                     </>
                                   ) : (
                                     <>
                                       <Play size={12} />
-                                      启动
+                                      {tr("启动")}
                                     </>
                                   )}
                                 </Button>
@@ -975,9 +990,9 @@ export default function ProjectConsole({
                                   <Square size={12} />
                                   {row.plan
                                     ? isCaseActive(row.run)
-                                      ? "停止并取消"
-                                      : "取消定时"
-                                    : "停止"}
+                                      ? tr("停止并取消")
+                                      : tr("取消定时")
+                                    : tr("停止")}
                                 </Button>
                                 <Button
                                   variant="outline"
@@ -1000,12 +1015,12 @@ export default function ProjectConsole({
                                   }}
                                 >
                                   <Activity size={12} />
-                                  信号图
+                                  {tr("信号图")}
                                 </Button>
                                 <Button
                                   variant="outline"
                                   size="sm"
-                                  aria-label={`复制用例 ${row.item.name}`}
+                                  aria-label={`${tr("复制用例 ")}${row.item.name}`}
                                   onClick={() => addCase(row.project, row.item)}
                                 >
                                   <Copy size={12} />
@@ -1021,8 +1036,10 @@ export default function ProjectConsole({
               {!visible.length && (
                 <div className="console-empty">
                   {scoped.length
-                    ? "没有匹配的用例，请调整搜索或状态筛选。"
-                    : "还没有发送用例。选择项目后，新建用例并挑选需要修改的信号。"}
+                    ? tr("没有匹配的用例，请调整搜索或状态筛选。")
+                    : tr(
+                        "还没有发送用例。选择项目后，新建用例并挑选需要修改的信号。",
+                      )}
                 </div>
               )}
               <Pager
@@ -1056,18 +1073,20 @@ export default function ProjectConsole({
           {view === "overview" && (
             <details className="console-diagnostics">
               <summary>
-                统计说明与配置导出 <span>统计范围、计数规则</span>
+                {tr("统计说明与配置导出")}{" "}
+                <span>{tr("统计范围、计数规则")}</span>
               </summary>
 
               <div className="console-diagnostics-actions">
                 <Button variant="outline" onClick={exportWorkspace}>
                   <Download size={14} />
-                  导出配置
+                  {tr("导出配置")}
                 </Button>
               </div>
               <p className="help-text">
-                看板统计当前项目在本次应用会话中各用例最近一次执行的数据；重启用例后，该用例的计数重新开始。通信速率展示最近
-                60 秒，发送量按网络写入次数统计。
+                {tr(
+                  "看板统计当前项目在本次应用会话中各用例最近一次执行的数据；重启用例后，该用例的计数重新开始。通信速率展示最近 60 秒，发送量按网络写入次数统计。",
+                )}
               </p>
             </details>
           )}
@@ -1077,8 +1096,8 @@ export default function ProjectConsole({
             >
               <section className="panel console-chart">
                 <div className="panel-heading">
-                  <h2>用例发送量 · 前 8</h2>
-                  <span className="subtle">网络写入次数</span>
+                  <h2>{tr("用例发送量 · 前 8")}</h2>
+                  <span className="subtle">{tr("网络写入次数")}</span>
                 </div>
                 {ranked.length ? (
                   <div className="case-ranking">
@@ -1090,7 +1109,7 @@ export default function ProjectConsole({
                         <span>
                           {row.item.name}
                           <small>
-                            {row.project.name} · 列车{" "}
+                            {row.project.name} {tr("· 列车")}{" "}
                             {trainLabel(
                               row.item,
                               template?.variables.trainNumber,
@@ -1110,14 +1129,14 @@ export default function ProjectConsole({
                   </div>
                 ) : (
                   <div className="console-empty">
-                    首次发送后展示。点击条目进入用例。
+                    {tr("首次发送后展示。点击条目进入用例。")}
                   </div>
                 )}
               </section>
               <section className="panel console-chart">
                 <div className="panel-heading">
-                  <h2>最近运行事件</h2>
-                  <span className="subtle">连接 / 任务 / 错误</span>
+                  <h2>{tr("最近运行事件")}</h2>
+                  <span className="subtle">{tr("连接 / 任务 / 错误")}</span>
                 </div>
                 {recent.length ? (
                   <ol className="case-event-list">
@@ -1135,7 +1154,7 @@ export default function ProjectConsole({
                   </ol>
                 ) : (
                   <div className="console-empty">
-                    启动用例后，连接过程和错误原因会显示在这里。
+                    {tr("启动用例后，连接过程和错误原因会显示在这里。")}
                   </div>
                 )}
               </section>
@@ -1144,36 +1163,37 @@ export default function ProjectConsole({
           {view === "values" && (
             <section className="panel console-values">
               <div className="panel-heading">
-                <h2>所选用例 · 信号值对照</h2>
+                <h2>{tr("所选用例 · 信号值对照")}</h2>
                 <span className="subtle">
-                  已选择 {scoped.filter((r) => checked.includes(r.key)).length}{" "}
-                  个用例
+                  {tr("已选择")}{" "}
+                  {scoped.filter((r) => checked.includes(r.key)).length}{" "}
+                  {tr("个用例")}
                 </span>
               </div>
               <div className="console-filters">
                 <input
-                  aria-label="搜索对照信号"
+                  aria-label={tr("搜索对照信号")}
                   value={compareQuery}
                   onChange={(e) => {
                     setCompareQuery(e.target.value);
                     setComparePage(0);
                   }}
-                  placeholder="搜索用例、信号名称或 VID"
+                  placeholder={tr("搜索用例、信号名称或 VID")}
                 />
                 <span className="help-text">
-                  最近实际值从最后一次 TX 字节解码；无发送时显示 —。
+                  {tr("最近实际值从最后一次 TX 字节解码；无发送时显示 —。")}
                 </span>
               </div>
               <div className="console-table-scroll">
                 <table className="console-table">
                   <thead>
                     <tr>
-                      <th>用例</th>
-                      <th>已选信号</th>
-                      <th>默认值</th>
-                      <th>保存值</th>
-                      <th>最近实际值 / 地址</th>
-                      <th>发送时间</th>
+                      <th>{tr("用例")}</th>
+                      <th>{tr("已选信号")}</th>
+                      <th>{tr("默认值")}</th>
+                      <th>{tr("保存值")}</th>
+                      <th>{tr("最近实际值 / 地址")}</th>
+                      <th>{tr("发送时间")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1208,12 +1228,12 @@ export default function ProjectConsole({
                                     row.run.packet,
                                     row.run.signalIndex.get(row.signal.key)!,
                                   )
-                                : "未输出"
+                                : tr("未输出")
                               : "—"}
                             <small>
                               {row.run?.lastTxAt
                                 ? targetName(row.run)
-                                : "尚未发送"}
+                                : tr("尚未发送")}
                             </small>
                           </td>
                           <td>{stamp(row.run?.lastTxAt)}</td>
@@ -1224,7 +1244,9 @@ export default function ProjectConsole({
               </div>
               {!comparisons.length && (
                 <div className="console-empty">
-                  勾选上方用例后，查看其选中信号的默认值、保存值和实际发送值。
+                  {tr(
+                    "勾选上方用例后，查看其选中信号的默认值、保存值和实际发送值。",
+                  )}
                 </div>
               )}
               <Pager
@@ -1247,18 +1269,18 @@ export default function ProjectConsole({
               }}
             >
               <ArrowLeft size={14} />
-              返回控制台
+              {tr("返回控制台")}
             </Button>
             <div>
               <h2>{savedCase?.name ?? draft.name}</h2>
               <span>
-                {project.name} · {template?.name ?? "报文已删除"}
+                {project.name} · {template?.name ?? tr("报文已删除")}
               </span>
             </div>
             <span className={`case-status state-${statusOf(run)}`}>
               {plan && !isCaseActive(run)
-                ? "已预约"
-                : caseStatusNames[statusOf(run)]}
+                ? tr("已预约")
+                : tr(caseStatusNames[statusOf(run)])}
             </span>
             {!locked && draft.schedule && (
               <Button
@@ -1268,7 +1290,7 @@ export default function ProjectConsole({
                 }
               >
                 <CalendarClock size={14} />
-                启用定时
+                {tr("启用定时")}
               </Button>
             )}
             {!locked && (
@@ -1276,7 +1298,9 @@ export default function ProjectConsole({
                 variant={draft.schedule ? "outline" : "default"}
                 title={
                   draft.schedule
-                    ? "立即执行一次，按次数、场景或手动停止，不使用预约时间。"
+                    ? tr(
+                        "立即执行一次，按次数、场景或手动停止，不使用预约时间。",
+                      )
                     : undefined
                 }
                 disabled={!runtime.ready || dirty || !savedCase || !signalReady}
@@ -1285,7 +1309,7 @@ export default function ProjectConsole({
                 }
               >
                 <Play size={13} />
-                {draft.schedule ? "立即启动" : "启动用例"}
+                {draft.schedule ? tr("立即启动") : tr("启动用例")}
               </Button>
             )}
             {(!draft.schedule || locked) && (
@@ -1297,9 +1321,9 @@ export default function ProjectConsole({
                 <Square size={13} />
                 {plan
                   ? isCaseActive(run)
-                    ? "停止并取消"
-                    : "取消定时"
-                  : "停止"}
+                    ? tr("停止并取消")
+                    : tr("取消定时")
+                  : tr("停止")}
               </Button>
             )}
           </div>
@@ -1331,17 +1355,17 @@ export default function ProjectConsole({
           <div className="console-detail-layout">
             <section className="panel case-config">
               <div className="panel-heading">
-                <h2>用例配置</h2>
+                <h2>{tr("用例配置")}</h2>
                 <span className="subtle">
-                  {dirty ? "有未保存修改" : "已保存"}
+                  {dirty ? tr("有未保存修改") : tr("已保存")}
                 </span>
               </div>
               <fieldset disabled={locked}>
                 <div className="console-form-grid">
                   <label>
-                    用例名称
+                    {tr("用例名称")}
                     <Input
-                      aria-label="用例名称"
+                      aria-label={tr("用例名称")}
                       maxLength={120}
                       value={draft.name}
                       onChange={(e) =>
@@ -1350,7 +1374,7 @@ export default function ProjectConsole({
                     />
                   </label>
                   <label>
-                    消息类型
+                    {tr("消息类型")}
                     <Select
                       value={draft.jsonText !== undefined ? "json" : "builder"}
                       disabled={locked}
@@ -1361,22 +1385,24 @@ export default function ProjectConsole({
                         })
                       }
                     >
-                      <SelectTrigger aria-label="消息类型">
+                      <SelectTrigger aria-label={tr("消息类型")}>
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="builder">报文结构 / 信号</SelectItem>
+                        <SelectItem value="builder">
+                          {tr("报文结构 / 信号")}
+                        </SelectItem>
                         <SelectItem
                           value="json"
                           disabled={!!draft.scenario || !!draft.fleet}
                         >
-                          JSON 消息
+                          {tr("JSON 消息")}
                         </SelectItem>
                       </SelectContent>
                     </Select>
                   </label>
                   <div className="case-targets">
-                    <span>发送到哪些通信地址（可多选）</span>
+                    <span>{tr("发送到哪些通信地址（可多选）")}</span>
                     <div className="target-choice-list">
                       {project.connectionIds.map((id) => {
                         const c = ws.connections.find((c) => c.id === id);
@@ -1384,7 +1410,7 @@ export default function ProjectConsole({
                           <label key={id}>
                             <input
                               type="checkbox"
-                              aria-label={`发送到 ${c?.name ?? id}`}
+                              aria-label={`${tr("发送到 ")}${c?.name ?? id}`}
                               checked={caseConnectionIds(draft).includes(id)}
                               onChange={(e) => {
                                 const ids = e.target.checked
@@ -1400,11 +1426,11 @@ export default function ProjectConsole({
                               }}
                             />
                             <span>
-                              {c?.name ?? "地址已删除"}
+                              {c?.name ?? tr("地址已删除")}
                               <small>
                                 {c
-                                  ? `${protocolNames[c.protocol] ?? c.protocol} · ${connectionaddressSummary(c)}`
-                                  : "请修复配置"}
+                                  ? `${tr(protocolNames[c.protocol] ?? c.protocol)} · ${connectionaddressSummary(c)}`
+                                  : tr("请修复配置")}
                               </small>
                             </span>
                           </label>
@@ -1413,10 +1439,10 @@ export default function ProjectConsole({
                     </div>
                   </div>
                   <label>
-                    发送间隔（毫秒）
+                    {tr("发送间隔（毫秒）")}
                     <Input
                       type="number"
-                      aria-label="用例发送间隔"
+                      aria-label={tr("用例发送间隔")}
                       min="10"
                       max="86400000"
                       value={draft.intervalMs}
@@ -1429,10 +1455,10 @@ export default function ProjectConsole({
                     />
                   </label>
                   <label>
-                    发送次数（0 为持续）
+                    {tr("发送次数（0 为持续）")}
                     <Input
                       type="number"
-                      aria-label="用例发送次数"
+                      aria-label={tr("用例发送次数")}
                       min="0"
                       value={draft.count}
                       onChange={(e) =>
@@ -1445,9 +1471,9 @@ export default function ProjectConsole({
                     template && (
                       <>
                         <label>
-                          Kafka 列车号 train_id
+                          {tr("Kafka 列车号 train_id")}
                           <Input
-                            aria-label="Kafka 列车号 train_id"
+                            aria-label={tr("Kafka 列车号 train_id")}
                             list="kafka-case-trains"
                             disabled={!!draft.fleet}
                             value={
@@ -1458,8 +1484,8 @@ export default function ProjectConsole({
                             }
                             placeholder={
                               draft.fleet
-                                ? "由上方多列车模拟自动生成（补齐 5 位）"
-                                : `默认 ${resolveKafkaTrainId(template, { ...draft, variables: undefined, trainNumber: undefined })}（数字自动补齐 5 位）`
+                                ? tr("由上方多列车模拟自动生成（补齐 5 位）")
+                                : `${tr("默认 ")}${resolveKafkaTrainId(template, { ...draft, variables: undefined, trainNumber: undefined })}${tr("（数字自动补齐 5 位）")}`
                             }
                             onChange={(e) => {
                               const val = e.target.value;
@@ -1476,16 +1502,16 @@ export default function ProjectConsole({
                           />
                           <small>
                             {draft.fleet
-                              ? "批量车号会逐车补齐为 5 位写入 train_id。"
-                              : `实际发送 train_id：${resolveKafkaTrainId(template, draft)}`}
+                              ? tr("批量车号会逐车补齐为 5 位写入 train_id。")
+                              : `${tr("实际发送 train_id：")}${resolveKafkaTrainId(template, draft)}`}
                           </small>
                         </label>
                         <label>
-                          Kafka 项目标识 p_id
+                          {tr("Kafka 项目标识 p_id")}
                           <Input
-                            aria-label="Kafka 项目标识 p_id"
+                            aria-label={tr("Kafka 项目标识 p_id")}
                             value={draft.variables?.p_id ?? ""}
-                            placeholder={`默认 ${firstKafkaTarget?.kafkaProjectId?.trim() || detectTemplateProjectId(template, signals) || "自动提取（如 A8S）"}`}
+                            placeholder={`${tr("默认 ")}${firstKafkaTarget?.kafkaProjectId?.trim() || detectTemplateProjectId(template, signals) || tr("自动提取（如 A8S）")}`}
                             onChange={(e) => {
                               const val = e.target.value;
                               const nextVars = { ...draft.variables };
@@ -1500,13 +1526,13 @@ export default function ProjectConsole({
                             }}
                           />
                           <small>
-                            实际发送 p_id：
+                            {tr("实际发送 p_id：")}
                             {resolveKafkaProjectId(
                               template,
                               draft,
                               signals,
                               firstKafkaTarget,
-                            ) || "（未设置）"}
+                            ) || tr("（未设置）")}
                           </small>
                         </label>
                         <datalist id="kafka-case-trains">
@@ -1542,9 +1568,9 @@ export default function ProjectConsole({
                 {draft.jsonText !== undefined && (
                   <div className="json-message-editor">
                     <label>
-                      JSON 消息内容
+                      {tr("JSON 消息内容")}
                       <Textarea
-                        aria-label="JSON 消息内容"
+                        aria-label={tr("JSON 消息内容")}
                         value={draft.jsonText}
                         spellCheck={false}
                         onChange={(e) => {
@@ -1570,7 +1596,7 @@ export default function ProjectConsole({
                           }
                         }}
                       >
-                        格式化 JSON
+                        {tr("格式化 JSON")}
                       </Button>
                       <Button
                         type="button"
@@ -1579,26 +1605,27 @@ export default function ProjectConsole({
                           try {
                             validateJsonMessage(draft.jsonText!);
                             setError("");
-                            setJsonStatus("JSON 格式正确");
+                            setJsonStatus(tr("JSON 格式正确"));
                           } catch (e) {
                             setError(String(e));
                             setJsonStatus("");
                           }
                         }}
                       >
-                        校验 JSON
+                        {tr("校验 JSON")}
                       </Button>
                       <span role="status">{jsonStatus}</span>
                     </div>
                     <p className="help-text">
-                      以 UTF-8 文本消息发送。支持对象、数组及其他合法 JSON
-                      值；WebSocket 每次发送一条完整消息。
+                      {tr(
+                        "以 UTF-8 文本消息发送。支持对象、数组及其他合法 JSON 值；WebSocket 每次发送一条完整消息。",
+                      )}
                     </p>
                   </div>
                 )}
                 <div className="row case-save-actions">
                   <Button disabled={!dirty || !signalReady} onClick={saveCase}>
-                    保存用例
+                    {tr("保存用例")}
                   </Button>
                   <Button
                     variant="outline"
@@ -1608,7 +1635,7 @@ export default function ProjectConsole({
                       setError("");
                     }}
                   >
-                    放弃修改
+                    {tr("放弃修改")}
                   </Button>
                   <Button
                     variant="outline"
@@ -1621,39 +1648,43 @@ export default function ProjectConsole({
                     }
                   >
                     <Trash2 size={13} />
-                    删除用例
+                    {tr("删除用例")}
                   </Button>
                 </div>
               </fieldset>
               <p className="help-text">
                 {draft.jsonText !== undefined
-                  ? "修改 JSON 后请保存再启动，运行期间配置锁定。每次发送保留填写的 JSON 内容。"
-                  : "未勾选信号始终使用默认值；勾选但未改值也使用默认值。修改后保存，再启动用例。运行期间配置锁定。"}
+                  ? tr(
+                      "修改 JSON 后请保存再启动，运行期间配置锁定。每次发送保留填写的 JSON 内容。",
+                    )
+                  : tr(
+                      "未勾选信号始终使用默认值；勾选但未改值也使用默认值。修改后保存，再启动用例。运行期间配置锁定。",
+                    )}
               </p>
             </section>
             <section className="panel case-run-summary">
               <div className="panel-heading">
-                <h2>最近一次执行</h2>
+                <h2>{tr("最近一次执行")}</h2>
               </div>
               <dl>
                 <div>
-                  <dt>开始 / 结束</dt>
+                  <dt>{tr("开始 / 结束")}</dt>
                   <dd>
                     {stamp(run?.startedAt)} / {stamp(run?.endedAt)}
                   </dd>
                 </div>
                 <div>
-                  <dt>网络写入 / 接收</dt>
+                  <dt>{tr("网络写入 / 接收")}</dt>
                   <dd>
                     {run?.tx ?? 0} / {run?.rx ?? 0}
                   </dd>
                 </div>
                 <div>
-                  <dt>发送字节</dt>
+                  <dt>{tr("发送字节")}</dt>
                   <dd>{bytes(run?.txBytes ?? 0)}</dd>
                 </div>
                 <div>
-                  <dt>已运行</dt>
+                  <dt>{tr("已运行")}</dt>
                   <dd>
                     {run
                       ? Math.max(
@@ -1664,32 +1695,34 @@ export default function ProjectConsole({
                           ),
                         )
                       : 0}{" "}
-                    秒
+                    {tr("秒")}
                   </dd>
                 </div>
               </dl>
               {run?.item.fleet ? (
                 <p>
-                  本轮模拟列车 <strong>{trainLabel(run.item)}</strong>
+                  {tr("本轮模拟列车")} <strong>{trainLabel(run.item)}</strong>
                 </p>
               ) : (
                 run?.payload?.packet.variables.trainNumber && (
                   <p>
-                    本轮发送列车：
+                    {tr("本轮发送列车：")}
                     <strong>{run.payload.packet.variables.trainNumber}</strong>
                   </p>
                 )
               )}
               {run?.stopAt && isCaseActive(run) && (
-                <p>自动停止 {scheduleStamp(run.stopAt)}</p>
+                <p>
+                  {tr("自动停止")} {scheduleStamp(run.stopAt)}
+                </p>
               )}
-              <p role="status">{run?.message ?? "尚未运行此用例。"}</p>
+              <p role="status">{run?.message ?? tr("尚未运行此用例。")}</p>
               <p className="help-text">
                 {run
                   ? run.item.jsonText !== undefined
-                    ? `JSON 文本消息；每个地址按 ${run.item.intervalMs} ms 发送 ${run.item.count || "持续"} 次。`
-                    : `覆盖 ${run.definitions.length} 个信号；每个地址按 ${run.item.intervalMs} ms 发送 ${run.item.count || "持续"} 次。`
-                  : "TCP 服务端会等待客户端接入，再开始发送。"}
+                    ? `JSON 文本消息；每个地址按 ${run.item.intervalMs} ms 发送 ${run.item.count || tr("持续")} 次。`
+                    : `覆盖 ${run.definitions.length} 个信号；每个地址按 ${run.item.intervalMs} ms 发送 ${run.item.count || tr("持续")} 次。`
+                  : tr("TCP 服务端会等待客户端接入，再开始发送。")}
               </p>
             </section>
           </div>
@@ -1723,17 +1756,19 @@ export default function ProjectConsole({
             <section className="panel endpoint-runs">
               <div className="panel-heading">
                 <h2>
-                  {run.item.fleet ? "各列车与地址执行情况" : "各地址执行情况"}
+                  {run.item.fleet
+                    ? tr("各列车与地址执行情况")
+                    : tr("各地址执行情况")}
                 </h2>
                 <Select
                   value={targetId || "default"}
                   onValueChange={(v) => setTargetId(v === "default" ? "" : v)}
                 >
-                  <SelectTrigger aria-label="查看哪个地址的实际信号值">
-                    <SelectValue placeholder="默认地址" />
+                  <SelectTrigger aria-label={tr("查看哪个地址的实际信号值")}>
+                    <SelectValue placeholder={tr("默认地址")} />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="default">默认地址</SelectItem>
+                    <SelectItem value="default">{tr("默认地址")}</SelectItem>
                     {run.targets.map((t) => (
                       <SelectItem key={t.id} value={targetKey(t)}>
                         {targetName(t)}
@@ -1746,12 +1781,12 @@ export default function ProjectConsole({
                 <table className="console-table">
                   <thead>
                     <tr>
-                      <th>通信地址</th>
-                      <th>状态</th>
-                      <th>发送次数</th>
-                      <th>最近发送</th>
-                      <th>说明</th>
-                      {run.item.fleet && <th>操作</th>}
+                      <th>{tr("通信地址")}</th>
+                      <th>{tr("状态")}</th>
+                      <th>{tr("发送次数")}</th>
+                      <th>{tr("最近发送")}</th>
+                      <th>{tr("说明")}</th>
+                      {run.item.fleet && <th>{tr("操作")}</th>}
                     </tr>
                   </thead>
                   <tbody>
@@ -1772,14 +1807,14 @@ export default function ProjectConsole({
                             <Settings2 size={13} />
                           </button>
                         </td>
-                        <td>{caseStatusNames[t.status]}</td>
+                        <td>{tr(caseStatusNames[t.status])}</td>
                         <td>{t.tx}</td>
                         <td>{stamp(t.lastTxAt)}</td>
                         <td>
                           {t.notBefore &&
                           t.notBefore > runtime.now &&
                           isCaseActive(t)
-                            ? "等待至 " + stamp(t.notBefore)
+                            ? tr("等待至 ") + stamp(t.notBefore)
                             : t.message}
                         </td>
                         {t.fleetTrain && (
@@ -1798,7 +1833,7 @@ export default function ProjectConsole({
                                 void runtime.stopTrain(run.key, t.fleetTrain!)
                               }
                             >
-                              停止 {t.fleetTrain}
+                              {tr("停止")} {t.fleetTrain}
                             </Button>
                           </td>
                         )}
@@ -1813,9 +1848,9 @@ export default function ProjectConsole({
             <section className="panel console-values">
               <div className="panel-heading">
                 <div>
-                  <h2>选择发送信号</h2>
+                  <h2>{tr("选择发送信号")}</h2>
                   <span className="subtle">
-                    已选 {Object.keys(draft.signals).length} /{" "}
+                    {tr("已选")} {Object.keys(draft.signals).length} /{" "}
                     {signals.length.toLocaleString()}
                   </span>
                 </div>
@@ -1823,19 +1858,26 @@ export default function ProjectConsole({
                   onClick={() => template && editTemplate(template.id)}
                   disabled={!template}
                 >
-                  查看报文构造
+                  {tr("查看报文构造")}
                 </button>
               </div>
               <p className="case-signal-help">
                 {draftKafkaOnly
-                  ? "发送到 Kafka 时直接组装全量表 JSON（含 packKey、signals、time、train_id、p_id）：已选信号发送所填值或逐帧生成值，未选信号全部使用全量表默认值。"
+                  ? tr(
+                      "发送到 Kafka 时直接组装全量表 JSON（含 packKey、signals、time、train_id、p_id）：已选信号发送所填值或逐帧生成值，未选信号全部使用全量表默认值。",
+                    )
                   : template?.signalTable || template?.profile === "pma8t-v08"
-                    ? "按项目全量表顺序组装完整载荷，未选信号使用内置点表默认值。修改原始整数，不做工程量换算；共享字节的冲突覆盖会在构造时提示。"
-                    : "选择模板字段作为信号。未选字段保留模板值；长度、校验与动态时间由构造器计算。重复字段的实际值展示首次实例。"}
+                    ? tr(
+                        "按项目全量表顺序组装完整载荷，未选信号使用内置点表默认值。修改原始整数，不做工程量换算；共享字节的冲突覆盖会在构造时提示。",
+                      )
+                    : tr(
+                        "选择模板字段作为信号。未选字段保留模板值；长度、校验与动态时间由构造器计算。重复字段的实际值展示首次实例。",
+                      )}
               </p>
               {signalReady && missingKeys.length > 0 && (
                 <div className="console-error" role="alert">
-                  有 {missingKeys.length} 个已选信号在当前模板中不存在。
+                  {tr("有")} {missingKeys.length}{" "}
+                  {tr("个已选信号在当前模板中不存在。")}
                   <button
                     disabled={locked}
                     onClick={() =>
@@ -1858,14 +1900,14 @@ export default function ProjectConsole({
                       })
                     }
                   >
-                    移除失效信号
+                    {tr("移除失效信号")}
                   </button>
                 </div>
               )}
               <div className="console-filters">
                 <Input
-                  aria-label="搜索用例信号"
-                  placeholder="搜索信号名称、VID 或字节偏移"
+                  aria-label={tr("搜索用例信号")}
+                  placeholder={tr("搜索信号名称、VID 或字节偏移")}
                   value={signalQuery}
                   onChange={(e) => {
                     setSignalQuery(e.target.value);
@@ -1879,11 +1921,13 @@ export default function ProjectConsole({
                     setSignalPage(0);
                   }}
                 >
-                  <SelectTrigger aria-label="用例信号子系统">
-                    <SelectValue placeholder="全部子系统 / 字段组" />
+                  <SelectTrigger aria-label={tr("用例信号子系统")}>
+                    <SelectValue placeholder={tr("全部子系统 / 字段组")} />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">全部子系统 / 字段组</SelectItem>
+                    <SelectItem value="all">
+                      {tr("全部子系统 / 字段组")}
+                    </SelectItem>
                     {systems.map((s) => (
                       <SelectItem key={s} value={s}>
                         {s}
@@ -1900,7 +1944,7 @@ export default function ProjectConsole({
                       setSignalPage(0);
                     }}
                   />
-                  仅看已选
+                  {tr("仅看已选")}
                 </label>
                 <button
                   disabled={
@@ -1910,32 +1954,32 @@ export default function ProjectConsole({
                   }
                   title={
                     draft.scenario
-                      ? "请先移除故障场景，再取消全部选择"
+                      ? tr("请先移除故障场景，再取消全部选择")
                       : undefined
                   }
                   onClick={() =>
                     setDraft({ ...draft, signals: {}, generators: {} })
                   }
                 >
-                  取消全部选择
+                  {tr("取消全部选择")}
                 </button>
               </div>
               <div className="generator-tools">
                 <div>
-                  <strong>每帧生成信号值</strong>
+                  <strong>{tr("每帧生成信号值")}</strong>
                   <p>
-                    常量保持固定；随机值和 Rhai 函数在 Rust
-                    后台逐帧生成，未勾选信号继续使用默认值。每用例最多 128
-                    个动态信号。
+                    {tr(
+                      "常量保持固定；随机值和 Rhai 函数在 Rust 后台逐帧生成，未勾选信号继续使用默认值。每用例最多 128 个动态信号。",
+                    )}
                   </p>
                 </div>
                 <label>
-                  时间函数 UTC 偏移（分钟）
+                  {tr("时间函数 UTC 偏移（分钟）")}
                   <input
                     type="number"
                     min={-1439}
                     max={1439}
-                    aria-label="函数时区偏移"
+                    aria-label={tr("函数时区偏移")}
                     disabled={locked}
                     value={draft.generatorOffsetMinutes ?? 480}
                     onChange={(e) =>
@@ -1961,12 +2005,12 @@ export default function ProjectConsole({
                 <table className="console-table case-signal-table">
                   <thead>
                     <tr>
-                      <th>选择</th>
-                      <th>信号 / 字段</th>
-                      <th>类型</th>
-                      <th>默认值</th>
-                      <th>用例发送值</th>
-                      <th>最近实际值</th>
+                      <th>{tr("选择")}</th>
+                      <th>{tr("信号 / 字段")}</th>
+                      <th>{tr("类型")}</th>
+                      <th>{tr("默认值")}</th>
+                      <th>{tr("用例发送值")}</th>
+                      <th>{tr("最近实际值")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1991,7 +2035,7 @@ export default function ProjectConsole({
                                 disabled={
                                   locked || !!draft.scenario?.tracks[signal.key]
                                 }
-                                aria-label={`选择信号 ${signal.name} ${signal.key}`}
+                                aria-label={`${tr("选择信号 ")}${signal.name} ${signal.key}`}
                                 checked={selected}
                                 onChange={(e) => {
                                   const values = { ...draft.signals };
@@ -2018,7 +2062,8 @@ export default function ProjectConsole({
                             <td>
                               {draft.scenario?.tracks[signal.key] ? (
                                 <span className="scenario-signal-value">
-                                  故障场景 · {draft.scenario.stages.length} 阶段
+                                  {tr("故障场景 ·")}{" "}
+                                  {draft.scenario.stages.length} {tr("阶段")}
                                   <small>
                                     {draft.scenario.tracks[signal.key].join(
                                       " → ",
@@ -2063,12 +2108,12 @@ export default function ProjectConsole({
               {!signalReady && (
                 <div className="console-empty">
                   {missingExcel
-                    ? "请先在项目配置的动态报文中上传 Excel 信号表。"
-                    : loadError || "正在载入全量信号表…"}
+                    ? tr("请先在项目配置的动态报文中上传 Excel 信号表。")
+                    : loadError || tr("正在载入全量信号表…")}
                 </div>
               )}
               {signalReady && !filteredSignals.length && (
-                <div className="console-empty">没有匹配的信号。</div>
+                <div className="console-empty">{tr("没有匹配的信号。")}</div>
               )}
               <Pager
                 page={currentSignalPage}
@@ -2076,8 +2121,8 @@ export default function ProjectConsole({
                 change={setSignalPage}
               />
               <p className="case-signal-help">
-                最近实际值取自 {stamp(observedRun?.lastTxAt)} 的 TX
-                报文。编辑中的值不会影响正在运行或已发送的数据。
+                {tr("最近实际值取自")} {stamp(observedRun?.lastTxAt)}{" "}
+                {tr("的 TX 报文。编辑中的值不会影响正在运行或已发送的数据。")}
               </p>
             </section>
           )}
@@ -2086,13 +2131,14 @@ export default function ProjectConsole({
           observedRun.payload?.mode !== "kafka-signals" ? (
             <details className="panel case-frame">
               <summary>
-                最近实际报文（封装前） ·{" "}
+                {tr("最近实际报文（封装前） ·")}{" "}
                 {observedRun.lastBytes.length.toLocaleString()} B ·{" "}
                 {stamp(observedRun.lastTxAt)}
               </summary>
               <p className="help-text">
-                显示封装前报文的前 512 字节；Base64
-                网络内容见通信日志，信号值按此原始报文解码。
+                {tr(
+                  "显示封装前报文的前 512 字节；Base64 网络内容见通信日志，信号值按此原始报文解码。",
+                )}
               </p>
               <pre>
                 {observedRun.lastBytes
@@ -2113,7 +2159,7 @@ export default function ProjectConsole({
             </section>
             <section className="panel console-chart">
               <div className="panel-heading">
-                <h2>执行事件 · 最近 20 条</h2>
+                <h2>{tr("执行事件 · 最近 20 条")}</h2>
               </div>
               <ol className="case-detail-events">
                 {[
@@ -2131,27 +2177,27 @@ export default function ProjectConsole({
                       <span>
                         {event.message ||
                           ("peer" in event && event.peer) ||
-                          "数据收发"}
+                          tr("数据收发")}
                       </span>
                     </li>
                   ))}
               </ol>
               {!run?.events.length && (
-                <div className="console-empty">尚无执行事件。</div>
+                <div className="console-empty">{tr("尚无执行事件。")}</div>
               )}
             </section>
           </div>
         </>
       ) : (
         <div className="console-empty">
-          用例已不存在。
-          <button onClick={() => setDetail(null)}>返回控制台</button>
+          {tr("用例已不存在。")}
+          <button onClick={() => setDetail(null)}>{tr("返回控制台")}</button>
         </div>
       )}
       <p className="console-footnote">
-        配置自动保存；运行状态、最近 TX
-        与图表只保留在本次应用会话。多个目标绑定同一固定本地端口时需依次运行，TCP
-        服务端默认向全部已接入客户端发送。
+        {tr(
+          "配置自动保存；运行状态、最近 TX 与图表只保留在本次应用会话。多个目标绑定同一固定本地端口时需依次运行，TCP 服务端默认向全部已接入客户端发送。",
+        )}
       </p>
     </div>
   );
@@ -2170,7 +2216,8 @@ function Pager({
   return (
     <div className="console-pager">
       <span>
-        共 {total.toLocaleString()} 条 · 第 {page + 1} / {last + 1} 页
+        {tr("共")} {total.toLocaleString()} {tr("条 · 第")} {page + 1} /{" "}
+        {last + 1} {tr("页")}
       </span>
       <Button
         variant="outline"
@@ -2178,7 +2225,7 @@ function Pager({
         disabled={page === 0}
         onClick={() => change(page - 1)}
       >
-        上一页
+        {tr("上一页")}
       </Button>
       <Button
         variant="outline"
@@ -2186,7 +2233,7 @@ function Pager({
         disabled={page === last}
         onClick={() => change(page + 1)}
       >
-        下一页
+        {tr("下一页")}
       </Button>
     </div>
   );

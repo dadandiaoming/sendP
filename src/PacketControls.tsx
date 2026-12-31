@@ -1,3 +1,4 @@
+import { translate as tr } from "./language";
 import { useState } from "react";
 import { ChevronDown, ChevronUp, Trash2 } from "lucide-react";
 import type { Field } from "./types";
@@ -36,7 +37,8 @@ export function DateTimeOffsetInput({
       />
       {!valid && (
         <small className="error-text">
-          请输入 −1439 到 1439 之间的整数。报文暂用 {value} 分钟。
+          {tr("请输入 −1439 到 1439 之间的整数。报文暂用")} {value}{" "}
+          {tr("分钟。")}
         </small>
       )}
     </>
@@ -63,12 +65,12 @@ export function FieldRange({
   }
 
   return (
-    <section aria-label="计算范围">
-      <p className="field-control-label">计算范围</p>
+    <section aria-label={tr("计算范围")}>
+      <p className="field-control-label">{tr("计算范围")}</p>
       <p className="help-text">
         {active.range.length
-          ? "按列表顺序拼接字段。"
-          : "自动使用当前字段前面的所有同级字段。"}
+          ? tr("按列表顺序拼接字段。")
+          : tr("自动使用当前字段前面的所有同级字段。")}
       </p>
       {!!active.range.length && (
         <ol className="range-list">
@@ -117,8 +119,8 @@ export function FieldRange({
         disabled={!available.length}
         onValueChange={(id) => onChange([...active.range, id])}
       >
-        <SelectTrigger aria-label="添加计算字段" className="w-full">
-          选择要引用的字段
+        <SelectTrigger aria-label={tr("添加计算字段")} className="w-full">
+          {tr("选择要引用的字段")}
         </SelectTrigger>
         <SelectContent>
           {available.map((field) => (

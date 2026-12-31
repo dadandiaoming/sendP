@@ -1,3 +1,4 @@
+import { translate as tr, locale } from "./language";
 import { RecordingControl, type useRecordingOptions } from "./RecordingOptions";
 import { useState } from "react";
 import type { SendHistoryEntry } from "./sendHistory";
@@ -35,26 +36,27 @@ export default function SendHistoryPanel({
   return (
     <section className="panel send-history-panel">
       <div className="panel-heading">
-        <h2>发送历史</h2>
+        <h2>{tr("发送历史")}</h2>
         <Button
           variant="outline"
           disabled={!entries.length && !warning}
           onClick={clear}
         >
-          清空当前项目历史
+          {tr("清空当前项目历史")}
         </Button>
       </div>
       {recording && <RecordingControl recording={recording} />}
       <div className="history-toolbar">
         <Input
-          aria-label="搜索发送历史"
-          placeholder="搜索用例、地址或列车"
+          aria-label={tr("搜索发送历史")}
+          placeholder={tr("搜索用例、地址或列车")}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
         <span>
-          最多 50 条执行记录，约 4 MiB
-          上限；每个地址保留本轮最后一帧，本地保存。
+          {tr(
+            "最多 50 条执行记录，约 4 MiB 上限；每个地址保留本轮最后一帧，本地保存。",
+          )}
         </span>
       </div>
       {warning && (
@@ -65,8 +67,8 @@ export default function SendHistoryPanel({
       {!visible.length && (
         <div className="console-empty">
           {entries.length
-            ? "没有匹配的发送记录。"
-            : "暂无实际发送记录。启动用例后，成功写入的内容会出现在这里。"}
+            ? tr("没有匹配的发送记录。")
+            : tr("暂无实际发送记录。启动用例后，成功写入的内容会出现在这里。")}
         </div>
       )}
       {visible.map((entry) => (
@@ -129,51 +131,57 @@ function HistoryRecord({
           {entry.trainNumber ? ` · 列车 ${entry.trainNumber}` : ""}
         </span>
         <span>
-          {entry.wireLength.toLocaleString()} B · 写入 {entry.writes} 次 ·{" "}
-          {new Date(entry.time).toLocaleString("zh-CN", { hour12: false })}
+          {entry.wireLength.toLocaleString()} {tr("B · 写入")} {entry.writes}{" "}
+          {tr("次 ·")}{" "}
+          {new Date(entry.time).toLocaleString(locale(), { hour12: false })}
         </span>
       </summary>
       <div className="history-content">
         <div className="row">
           <label>
-            查看内容{" "}
+            {tr("查看内容")}{" "}
             <Select value={format} onValueChange={setFormat}>
               <SelectTrigger
                 aria-label={`历史内容 ${entry.id}`}
                 className="w-fit"
               >
                 {format === "text"
-                  ? "UTF-8 JSON 文本"
+                  ? tr("UTF-8 JSON 文本")
                   : format === "wire"
-                    ? "实际网络 HEX（含封装）"
-                    : "原始报文 HEX（封装前）"}
+                    ? tr("实际网络 HEX（含封装）")
+                    : tr("原始报文 HEX（封装前）")}
               </SelectTrigger>
               <SelectContent>
                 {isJsonEntry && (
-                  <SelectItem value="text">UTF-8 JSON 文本</SelectItem>
+                  <SelectItem value="text">{tr("UTF-8 JSON 文本")}</SelectItem>
                 )}
-                <SelectItem value="original">原始报文 HEX（封装前）</SelectItem>
-                <SelectItem value="wire">实际网络 HEX（含封装）</SelectItem>
+                <SelectItem value="original">
+                  {tr("原始报文 HEX（封装前）")}
+                </SelectItem>
+                <SelectItem value="wire">
+                  {tr("实际网络 HEX（含封装）")}
+                </SelectItem>
               </SelectContent>
             </Select>
           </label>
           <Button variant="outline" onClick={() => restore(entry)}>
             {entry.payload && !entry.payload.packet.generators?.length
-              ? "恢复发送配置"
-              : "恢复原始 HEX"}
+              ? tr("恢复发送配置")
+              : tr("恢复原始 HEX")}
           </Button>
           <Button variant="outline" onClick={() => exportEntry(entry)}>
-            导出完整记录
+            {tr("导出完整记录")}
           </Button>
         </div>
         {error ? <p role="alert">{error}</p> : <pre>{preview}</pre>}
         <p className="help-text">
-          显示前 4096 字节；导出含完整网络内容（wireBase64）。
+          {tr("显示前 4096 字节；导出含完整网络内容（wireBase64）。")}
           {entry.transmitFormat === "base64-line"
-            ? "此地址使用 Base64 单行 + LF，原始报文视图已解码。"
-            : "此地址发送原始字节。"}
-          含动态生成的记录恢复为该次原始
-          HEX，函数配置保留在用例及导出记录中。恢复只填入编辑器，不自动发送。
+            ? tr("此地址使用 Base64 单行 + LF，原始报文视图已解码。")
+            : tr("此地址发送原始字节。")}
+          {tr(
+            "含动态生成的记录恢复为该次原始 HEX，函数配置保留在用例及导出记录中。恢复只填入编辑器，不自动发送。",
+          )}
         </p>
       </div>
     </details>

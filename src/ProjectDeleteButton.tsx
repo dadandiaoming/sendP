@@ -1,3 +1,4 @@
+import { translate as tr } from "./language";
 import { useRef, useState } from "react";
 import { Trash2 } from "lucide-react";
 import type { Project } from "./projectModel";
@@ -42,11 +43,11 @@ export default function ProjectDeleteButton({
           size={compact ? "icon" : "default"}
           className={compact ? "project-delete" : "text-destructive"}
           disabled={disabled}
-          aria-label={`删除项目：${project.name || "未命名项目"}`}
-          title={disabled ? "请先停止该项目正在运行的用例" : "删除项目"}
+          aria-label={`${tr("删除项目：")}${project.name || tr("未命名项目")}`}
+          title={disabled ? tr("请先停止该项目正在运行的用例") : tr("删除项目")}
         >
           <Trash2 size={15} />
-          {!compact && "删除当前项目"}
+          {!compact && tr("删除当前项目")}
         </Button>
       </DialogTrigger>
       <DialogContent
@@ -67,20 +68,24 @@ export default function ProjectDeleteButton({
         }}
       >
         <DialogHeader>
-          <DialogTitle>删除项目？</DialogTitle>
+          <DialogTitle>{tr("删除项目？")}</DialogTitle>
           <DialogDescription className="leading-relaxed break-words">
-            将删除「{project.name || "未命名项目"}」及其 {project.cases.length}{" "}
-            个发送用例，同时清理该项目独占的通信地址、报文配置和发送历史。此操作无法撤销。
+            {tr("将删除「")}
+            {project.name || tr("未命名项目")}
+            {tr("」及其")} {project.cases.length}{" "}
+            {tr(
+              "个发送用例，同时清理该项目独占的通信地址、报文配置和发送历史。此操作无法撤销。",
+            )}
           </DialogDescription>
         </DialogHeader>
         {(error || disabled) && (
           <p role="alert" className="text-sm text-destructive">
-            {error || "请先停止该项目正在运行的用例，再删除项目。"}
+            {error || tr("请先停止该项目正在运行的用例，再删除项目。")}
           </p>
         )}
         <DialogFooter>
           <Button ref={cancel} variant="outline" onClick={() => setOpen(false)}>
-            取消
+            {tr("取消")}
           </Button>
           <Button
             variant="destructive"
@@ -94,7 +99,7 @@ export default function ProjectDeleteButton({
               }
             }}
           >
-            确认删除
+            {tr("确认删除")}
           </Button>
         </DialogFooter>
       </DialogContent>

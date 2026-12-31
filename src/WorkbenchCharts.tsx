@@ -1,3 +1,4 @@
+import { translate as tr, locale } from "./language";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { Packet } from "./types";
 import { conductorColor, conductorTint } from "./conductor";
@@ -16,7 +17,7 @@ import {
 } from "@/components/ui/select";
 
 function segmentLabel(segment: ByteSegment) {
-  return `${segment.name} · 偏移 ${segment.offset}–${segment.offset + segment.length - 1} · ${segment.length} B`;
+  return `${segment.name}${tr(" · 偏移 ")}${segment.offset}–${segment.offset + segment.length - 1} · ${segment.length} B`;
 }
 
 export const PacketByteChart = memo(function PacketByteChart({
@@ -35,19 +36,19 @@ export const PacketByteChart = memo(function PacketByteChart({
   if (!size) return null;
 
   return (
-    <figure className="packet-byte-chart" aria-label="报文字节分布">
+    <figure className="packet-byte-chart" aria-label={tr("报文字节分布")}>
       <figcaption>
-        <strong>报文字节分布</strong>
+        <strong>{tr("报文字节分布")}</strong>
         <Select
           disabled={!segments.some(({ id }) => id !== null)}
           value={active?.id ?? "none"}
           onValueChange={(v) => selectField(v === "none" ? "" : v)}
         >
-          <SelectTrigger aria-label="选择图中的报文字段">
-            <SelectValue placeholder="选择字段" />
+          <SelectTrigger aria-label={tr("选择图中的报文字段")}>
+            <SelectValue placeholder={tr("选择字段")} />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="none">选择字段</SelectItem>
+            <SelectItem value="none">{tr("选择字段")}</SelectItem>
             {segments.map(
               (segment) =>
                 segment.id !== null && (
@@ -97,10 +98,10 @@ export const PacketByteChart = memo(function PacketByteChart({
       </div>
       <div className="packet-byte-caption">
         <span title={active ? segmentLabel(active) : undefined}>
-          {active ? segmentLabel(active) : "点击图段选择顶层字段"}
+          {active ? segmentLabel(active) : tr("点击图段选择顶层字段")}
         </span>
         <span className="mono">
-          总长 {size} B{suffix && ` · 追加结尾 ${suffix.length} B`}
+          {tr("总长")} {size} B{suffix && ` · 追加结尾 ${suffix.length} B`}
         </span>
       </div>
     </figure>
@@ -198,7 +199,7 @@ function RatePlot({
     <canvas
       ref={plot}
       className="traffic-rate-canvas"
-      aria-label="收发速率折线图"
+      aria-label={tr("收发速率折线图")}
       role="img"
       onPointerMove={(e) => {
         const bounds = e.currentTarget.getBoundingClientRect();
@@ -227,10 +228,10 @@ export const TrafficRateChart = memo(function TrafficRateChart({
   const sample = point === null ? samples.at(-1) : samples[point];
 
   return (
-    <figure className="traffic-rate-chart" aria-label="通信速率">
+    <figure className="traffic-rate-chart" aria-label={tr("通信速率")}>
       <figcaption>
-        <strong>通信速率</strong>
-        <span className="subtle">最近 60 秒</span>
+        <strong>{tr("通信速率")}</strong>
+        <span className="subtle">{tr("最近 60 秒")}</span>
       </figcaption>
       {sample ? (
         <>
@@ -247,7 +248,7 @@ export const TrafficRateChart = memo(function TrafficRateChart({
               className="mono"
               dateTime={new Date(sample.second * 1000).toISOString()}
             >
-              {new Date(sample.second * 1000).toLocaleTimeString("zh-CN", {
+              {new Date(sample.second * 1000).toLocaleTimeString(locale(), {
                 hour12: false,
               })}
             </time>
@@ -266,21 +267,21 @@ export const TrafficRateChart = memo(function TrafficRateChart({
                 inspect={setHoveredPoint}
               />
               <div className="rate-x-axis" aria-hidden="true">
-                <span>−60 秒</span>
-                <span>−30 秒</span>
-                <span>最近一秒</span>
+                <span>{tr("−60 秒")}</span>
+                <span>{tr("−30 秒")}</span>
+                <span>{tr("最近一秒")}</span>
               </div>
             </div>
           </div>
           <div className="rate-inspect">
             <label>
-              查看采样
+              {tr("查看采样")}
               <input
                 type="range"
                 min="0"
                 max={samples.length - 1}
                 value={point ?? samples.length - 1}
-                aria-valuetext={`${new Date(sample.second * 1000).toLocaleTimeString("zh-CN")}, TX ${formatRate(sample.tx)}, RX ${formatRate(sample.rx)}`}
+                aria-valuetext={`${new Date(sample.second * 1000).toLocaleTimeString(locale())}, TX ${formatRate(sample.tx)}, RX ${formatRate(sample.rx)}`}
                 onChange={(e) =>
                   setPinnedSecond(samples[Number(e.currentTarget.value)].second)
                 }
@@ -288,13 +289,13 @@ export const TrafficRateChart = memo(function TrafficRateChart({
             </label>
             {pinnedPoint >= 0 && (
               <button type="button" onClick={() => setPinnedSecond(null)}>
-                回到最新
+                {tr("回到最新")}
               </button>
             )}
           </div>
         </>
       ) : (
-        <p className="rate-empty">最近 60 秒没有收发数据。</p>
+        <p className="rate-empty">{tr("最近 60 秒没有收发数据。")}</p>
       )}
     </figure>
   );

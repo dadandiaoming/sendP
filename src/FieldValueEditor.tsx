@@ -1,3 +1,4 @@
+import { translate as tr } from "./language";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import type { Field } from "./types";
@@ -45,9 +46,9 @@ export default function FieldValueEditor({
       {editable && (
         <>
           <label className="form-label">
-            <span>{binding ? "字段默认值" : "字段值"}</span>
+            <span>{binding ? tr("字段默认值") : tr("字段值")}</span>
             <Textarea
-              aria-label={binding ? "字段默认值" : "字段值"}
+              aria-label={binding ? tr("字段默认值") : tr("字段值")}
               value={binding ? (variables[binding] ?? "") : field.value}
               onChange={(e) =>
                 onChange(fieldValuePatch(field, variables, e.target.value))
@@ -57,15 +58,15 @@ export default function FieldValueEditor({
             <small>
               {binding
                 ? `对应变量：${binding}。未覆盖此变量的发送用例使用这里的默认值。`
-                : "支持 ${变量名} 表达式；整数支持 0x 前缀。"}
+                : tr("支持 ${变量名} 表达式；整数支持 0x 前缀。")}
             </small>
           </label>
           <label className="form-label">
-            <span>用例变量名（可选）</span>
+            <span>{tr("用例变量名（可选）")}</span>
             <Input
-              aria-label="用例变量名"
+              aria-label={tr("用例变量名")}
               value={name}
-              placeholder="例如 carriage；留空作为固定字段值"
+              placeholder={tr("例如 carriage；留空作为固定字段值")}
               onChange={(e) => {
                 setName(e.target.value);
                 setError("");
@@ -81,7 +82,9 @@ export default function FieldValueEditor({
               }}
             />
             <small>
-              填写名称后，发送用例可单独覆盖。多个字段使用同名变量时共用默认值。
+              {tr(
+                "填写名称后，发送用例可单独覆盖。多个字段使用同名变量时共用默认值。",
+              )}
             </small>
           </label>
         </>
@@ -90,7 +93,9 @@ export default function FieldValueEditor({
         .filter((key) => !editable || key !== binding)
         .map((key) => (
           <label className="form-label" key={key}>
-            <span>变量默认值 · {key}</span>
+            <span>
+              {tr("变量默认值 ·")} {key}
+            </span>
             <Textarea
               aria-label={`字段变量 ${key} 默认值`}
               value={variables[key] ?? ""}

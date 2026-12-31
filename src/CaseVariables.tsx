@@ -1,3 +1,4 @@
+import { translate as tr } from "./language";
 import type { SendCase } from "./projectModel";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -38,9 +39,9 @@ export default function CaseVariables({
     });
   }
   return (
-    <section className="case-variables" aria-label="用例报文变量">
+    <section className="case-variables" aria-label={tr("用例报文变量")}>
       <div className="case-variable-heading">
-        <h3>用例报文变量</h3>
+        <h3>{tr("用例报文变量")}</h3>
         <Button
           type="button"
           variant="outline"
@@ -49,18 +50,19 @@ export default function CaseVariables({
             onChange({ ...item, variables: {}, trainNumber: undefined })
           }
         >
-          全部使用模板默认值
+          {tr("全部使用模板默认值")}
         </Button>
       </div>
       <p className="help-text">
-        勾选后仅覆盖本用例；未勾选时使用模板默认值。支持空字符串和多行值，运行中不可修改。内置
-        seq、timestamp、random 由发送引擎自动生成。
+        {tr(
+          "勾选后仅覆盖本用例；未勾选时使用模板默认值。支持空字符串和多行值，运行中不可修改。内置 seq、timestamp、random 由发送引擎自动生成。",
+        )}
       </p>
       {keys.map((key) => {
         if (key === "trainNumber" && item.fleet)
           return (
             <p className="help-text" key={key}>
-              列车编号由多列车模拟提供，关闭批量模拟后恢复单车配置。
+              {tr("列车编号由多列车模拟提供，关闭批量模拟后恢复单车配置。")}
             </p>
           );
         const checked =
@@ -103,11 +105,11 @@ export default function CaseVariables({
                 />
               )}
               <small>
-                模板默认：
+                {tr("模板默认：")}
                 <code>
                   {Object.hasOwn(defaults, key)
                     ? defaults[key] || "（空字符串）"
-                    : "（变量已从模板移除）"}
+                    : tr("（变量已从模板移除）")}
                 </code>
               </small>
             </div>

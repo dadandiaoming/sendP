@@ -1,3 +1,4 @@
+import { translate as tr, locale, useLanguage } from "./language";
 import { loadKafkaPassword } from "./kafkaCredentials";
 import { useRecordingOptions } from "./RecordingOptions";
 import AppUpdates from "./AppUpdates";
@@ -111,70 +112,119 @@ import { isCaseActive, useCaseRuntime } from "./useCaseRuntime";
 const pages = {
   nifi: {
     icon: Search,
-    label: "NiFi 原始包解析",
-    description:
-      "结合项目全量表，批量查询 PCAP、ZIP 或原始文件中的 VID、报文时间和十六进制位置。",
+    get label() {
+      return tr("NiFi 原始包解析");
+    },
+    get description() {
+      return tr(
+        "结合项目全量表，批量查询 PCAP、ZIP 或原始文件中的 VID、报文时间和十六进制位置。",
+      );
+    },
   },
   tools: {
     icon: Braces,
-    label: "编码与进制",
-    description: "Base64 编码解码与 2～16 进制整数转换，本地处理，无需连接。",
+    get label() {
+      return tr("编码与进制");
+    },
+    get description() {
+      return tr("Base64 编码解码与 2～16 进制整数转换，本地处理，无需连接。");
+    },
   },
   project: {
     icon: Settings2,
-    label: "项目概况",
-    description: "管理当前项目，按顺序配置通信地址与动态报文。",
+    get label() {
+      return tr("项目概况");
+    },
+    get description() {
+      return tr("管理当前项目，按顺序配置通信地址与动态报文。");
+    },
   },
   connections: {
     icon: Network,
-    label: "通信地址",
-    description: "配置一个或多个通信目标，发送时可同时选择多个地址。",
+    get label() {
+      return tr("通信地址");
+    },
+    get description() {
+      return tr("配置一个或多个通信目标，发送时可同时选择多个地址。");
+    },
   },
   review: {
     icon: Check,
-    label: "完成检查",
-    description: "检查项目配置与报文构造，准备进入发送控制台。",
+    get label() {
+      return tr("完成检查");
+    },
+    get description() {
+      return tr("检查项目配置与报文构造，准备进入发送控制台。");
+    },
   },
   cases: {
     icon: Layers,
-    label: "发送用例",
-    description: "在用例中设置车号批次、定时任务和故障场景。",
+    get label() {
+      return tr("发送用例");
+    },
+    get description() {
+      return tr("在用例中设置车号批次、定时任务和故障场景。");
+    },
   },
   values: {
     icon: Radio,
-    label: "信号对照",
-    description: "选择用例，比较默认值、配置值和实际发送的信号值。",
+    get label() {
+      return tr("信号对照");
+    },
+    get description() {
+      return tr("选择用例，比较默认值、配置值和实际发送的信号值。");
+    },
   },
   events: {
     icon: Terminal,
-    label: "运行事件",
-    description: "查看各通信地址的连接、任务与错误事件。",
+    get label() {
+      return tr("运行事件");
+    },
+    get description() {
+      return tr("查看各通信地址的连接、任务与错误事件。");
+    },
   },
   console: {
     icon: Activity,
-    label: "项目控制台",
-    description: "选择用例和地址，查看实际信号值与曲线，跟踪发送状态。",
+    get label() {
+      return tr("项目控制台");
+    },
+    get description() {
+      return tr("选择用例和地址，查看实际信号值与曲线，跟踪发送状态。");
+    },
   },
   workbench: {
     icon: Terminal,
-    label: "动态报文",
-    description: "配置字段、动态时间、变量、长度与校验，预览发送的字节结构。",
+    get label() {
+      return tr("动态报文");
+    },
+    get description() {
+      return tr("配置字段、动态时间、变量、长度与校验，预览发送的字节结构。");
+    },
   },
   templates: {
     icon: Layers,
-    label: "报文模板",
-    description: "管理可复用的协议结构。",
+    get label() {
+      return tr("报文模板");
+    },
+    get description() {
+      return tr("管理可复用的协议结构。");
+    },
   },
   history: {
     icon: RotateCcw,
-    label: "发送历史",
-    description: "查看最近 50 次用例发送内容与报文配置。",
+    get label() {
+      return tr("发送历史");
+    },
+    get description() {
+      return tr("查看最近 50 次用例发送内容与报文配置。");
+    },
   },
 };
 const native = isTauri();
 const loaded = loadWorkspace();
 const time = (n: number) =>
-  new Date(n).toLocaleTimeString("zh-CN", { hour12: false }) +
+  new Date(n).toLocaleTimeString(locale(), { hour12: false }) +
   "." +
   String(n % 1000).padStart(3, "0");
 function Label({
@@ -229,7 +279,7 @@ function JsonEditor({
   return (
     <div className="json-editor">
       <Textarea
-        aria-label={label}
+        aria-label={tr(label)}
         spellCheck={false}
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
@@ -246,13 +296,14 @@ function JsonEditor({
             }
           }}
         >
-          应用 JSON
+          {tr("应用 JSON")}
         </Button>
       </div>
     </div>
   );
 }
 export default function App() {
+  useLanguage();
   const [updateTarget, setUpdateTarget] = useState<HTMLDivElement | null>(null);
   const [sidebarExpanded, setSidebarExpanded] = useState(() => {
     try {
@@ -407,7 +458,7 @@ export default function App() {
         if (active) refreshCredentials((v) => v + 1);
       })
       .catch((e) => {
-        if (active) setNotice("读取 Kafka 凭据失败：" + String(e));
+        if (active) setNotice(tr("读取 Kafka 凭据失败：") + String(e));
       });
     return () => {
       active = false;
@@ -497,7 +548,7 @@ export default function App() {
       try {
         localStorage.setItem("sendp.workspace.v1", JSON.stringify(ws));
       } catch {
-        setNotice("本地存储空间不足，请导出工作区保存。");
+        setNotice(tr("本地存储空间不足，请导出工作区保存。"));
       }
     }
   }, [ws, saveBlocked]);
@@ -508,7 +559,7 @@ export default function App() {
   }, [t, mode, raw, suffix, encoding, escape]);
   useEffect(() => {
     if (!native) {
-      setPreviewError("请通过 Tauri 桌面端预览与发送报文");
+      setPreviewError(tr("请通过 Tauri 桌面端预览与发送报文"));
       return;
     }
     let stale = false;
@@ -616,7 +667,7 @@ export default function App() {
           name,
           content,
         });
-        if (path) setNotice(`已保存：${path}`);
+        if (path) setNotice(`${tr("已保存：")}${path}`);
       } else {
         const url = URL.createObjectURL(
           new Blob([content], { type: "application/json" }),
@@ -631,7 +682,7 @@ export default function App() {
   }
   async function readFile(file: File, apply: (value: string) => void) {
     if (file.size > 1024 * 1024) {
-      setNotice("文件大小不能超过 1 MiB");
+      setNotice(tr("文件大小不能超过 1 MiB"));
       return;
     }
     const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
@@ -640,12 +691,12 @@ export default function App() {
   async function importData(file: File) {
     await action(async () => {
       if (file.size > 64 * 1024 * 1024)
-        throw new Error("导入文件不能超过 64 MiB");
+        throw new Error(tr("导入文件不能超过 64 MiB"));
       let v: unknown = JSON.parse(await file.text());
       if (typeof v === "object" && v && "version" in v) {
         validateWorkspace(v);
         if (hasTasks)
-          throw new Error("请先停止运行中的用例并取消定时，再导入工作区。");
+          throw new Error(tr("请先停止运行中的用例并取消定时，再导入工作区。"));
         v = await hydratePointTables(v);
         validateWorkspace(v);
         ++projectEpoch.current;
@@ -667,7 +718,7 @@ export default function App() {
       } else {
         validateTemplate(v);
         if (ws.templates.length >= 100)
-          throw new Error("报文构造已达到 100 个上限。");
+          throw new Error(tr("报文构造已达到 100 个上限。"));
         v = await hydratePointTables(v);
         validateTemplate(v);
         const imported = { ...migratePma8tTemplate(v), id: uid() };
@@ -684,7 +735,7 @@ export default function App() {
         setSelected(imported.fields[0]?.id || "");
       }
       setSaveBlocked(false);
-      setNotice("导入成功");
+      setNotice(tr("导入成功"));
     });
   }
   function selectProject(project: Project) {
@@ -768,7 +819,7 @@ export default function App() {
   }
   function deleteProject(project: Project) {
     if (isDeleteLocked(project))
-      throw new Error("请先停止该项目正在运行的用例，再删除项目。");
+      throw new Error(tr("请先停止该项目正在运行的用例，再删除项目。"));
     const next = deleteProjectWorkspace(workspaceRef.current, project.id);
     ++projectEpoch.current;
     workspaceRef.current = next;
@@ -781,7 +832,7 @@ export default function App() {
     );
     setConfigurationError("");
     if (!saveBlocked) setNotice("");
-    setProjectNotice(`已删除项目「${project.name || "未命名项目"}」`);
+    setProjectNotice(`已删除项目「${project.name || tr("未命名项目")}」`);
     if (activeProjectId === project.id) setActiveProjectId(null);
   }
   async function enterConsole() {
@@ -843,7 +894,7 @@ export default function App() {
             ),
           })
       )
-        throw new Error("配置已变化，请重新完成检查。");
+        throw new Error(tr("配置已变化，请重新完成检查。"));
       setWs((old) => ({
         ...old,
         activeConnection: activeProject.connectionIds.includes(
@@ -912,8 +963,8 @@ export default function App() {
               variant="ghost"
               size="icon"
               className="h-9 w-9 shrink-0"
-              aria-label={sidebarExpanded ? "收起侧边栏" : "展开侧边栏"}
-              title={sidebarExpanded ? "收起侧边栏" : "展开侧边栏"}
+              aria-label={sidebarExpanded ? tr("收起侧边栏") : tr("展开侧边栏")}
+              title={sidebarExpanded ? tr("收起侧边栏") : tr("展开侧边栏")}
               aria-expanded={sidebarExpanded}
               aria-controls="project-sidebar"
               onClick={() => setSidebarExpanded((expanded) => !expanded)}
@@ -928,14 +979,14 @@ export default function App() {
               <Zap size={18} /> SendP <small>{activeProject?.name}</small>
             </span>
           </div>
-          <div className="area-switch" aria-label="主区域">
+          <div className="area-switch" aria-label={tr("主区域")}>
             <button
               className={area === "configuration" ? "active" : ""}
               aria-pressed={area === "configuration"}
               onClick={() => setPage("project")}
             >
               <Settings2 size={15} />
-              项目配置
+              {tr("项目配置")}
             </button>
             <button
               className={area === "sending" ? "active" : ""}
@@ -944,7 +995,7 @@ export default function App() {
               onClick={() => void enterConsole()}
             >
               <Activity size={15} />
-              发送控制台
+              {tr("发送控制台")}
             </button>
           </div>
           <div className="app-header-actions">
@@ -961,21 +1012,23 @@ export default function App() {
           <button
             className="project-switch"
             onClick={leaveProject}
-            aria-label={`切换项目：${activeProject?.name ?? ""}`}
-            title={activeProject?.name ?? "切换项目"}
+            aria-label={`${tr("切换项目")}: ${activeProject?.name ?? ""}`}
+            title={activeProject?.name ?? tr("切换项目")}
           >
             <FolderOpen size={18} />
             <span>
               <strong>{activeProject?.name}</strong>
-              <small>切换项目</small>
+              <small>{tr("切换项目")}</small>
             </span>
             <ChevronDown size={14} />
           </button>
           <div className="rail-heading">
-            {area === "configuration" ? "配置菜单" : "发送菜单"}
+            {area === "configuration" ? tr("配置菜单") : tr("发送菜单")}
           </div>
           <nav
-            aria-label={area === "configuration" ? "配置菜单" : "发送菜单"}
+            aria-label={
+              area === "configuration" ? tr("配置菜单") : tr("发送菜单")
+            }
             className="area-menu"
             key={area}
           >
@@ -999,7 +1052,7 @@ export default function App() {
           {area === "configuration" && readiness && (
             <div className="setup-progress">
               <span>
-                配置进度{" "}
+                {tr("配置进度")}{" "}
                 <b>
                   {
                     [
@@ -1018,7 +1071,7 @@ export default function App() {
                   ),
                 )}
               </div>
-              <p>先完成地址与报文配置，再创建发送用例。</p>
+              <p>{tr("先完成地址与报文配置，再创建发送用例。")}</p>
             </div>
           )}
           {area === "sending" && (
@@ -1026,11 +1079,13 @@ export default function App() {
               <span
                 className={`status-dot ${projectActiveRuns.length ? "live" : ""}`}
               />
-              <strong>{projectActiveRuns.length} 个用例执行中</strong>
+              <strong>
+                {projectActiveRuns.length} {tr("个用例执行中")}
+              </strong>
               <p>
                 {projectPlans.length
-                  ? `${projectPlans.length} 个定时已启用，退出后取消。`
-                  : "任务在切换页面后持续运行。"}
+                  ? `${projectPlans.length}${tr(" 个定时已启用，退出后取消。")}`
+                  : tr("任务在切换页面后持续运行。")}
               </p>
               {projectTasks.size > 0 && (
                 <button
@@ -1040,7 +1095,9 @@ export default function App() {
                   }}
                 >
                   <Square size={13} />
-                  {projectPlans.length ? "停止并取消定时" : "停止项目任务"}
+                  {projectPlans.length
+                    ? tr("停止并取消定时")
+                    : tr("停止项目任务")}
                 </button>
               )}
             </div>
@@ -1049,26 +1106,26 @@ export default function App() {
             {area === "sending" && (
               <button onClick={() => setPage("project")}>
                 <Settings2 size={15} />
-                项目设置
+                {tr("项目设置")}
               </button>
             )}
             <button onClick={() => importInput.current?.click()}>
               <FolderOpen size={15} />
-              导入配置 / 模板
+              {tr("导入配置 / 模板")}
             </button>
             <button onClick={() => exportData("sendp-workspace.json", ws)}>
               <Download size={15} />
-              导出工作区
+              {tr("导出工作区")}
             </button>
             <button onClick={() => setModal("help")}>
               <FileCode2 size={15} />
-              使用说明
+              {tr("使用说明")}
             </button>
             <div className="runtime">
               <span
                 className={`status-dot ${native && runtime.ready ? "live" : ""}`}
               />
-              {native ? "Rust 原生网络引擎" : "浏览器布局预览"}
+              {native ? tr("Rust 原生网络引擎") : tr("浏览器布局预览")}
             </div>
           </div>
         </aside>
@@ -1081,7 +1138,7 @@ export default function App() {
             </div>
             <span className="local-badge">
               <Radio size={13} />
-              本地工作区 · 自动保存
+              {tr("本地工作区 · 自动保存")}
             </span>
           </header>
           {notice && (
@@ -1089,7 +1146,7 @@ export default function App() {
               {notice}
               <button
                 className="icon-btn"
-                aria-label="关闭通知"
+                aria-label={tr("关闭通知")}
                 onClick={() => setNotice("")}
               >
                 <X size={15} />
@@ -1098,7 +1155,9 @@ export default function App() {
           )}
           {!native && page !== "tools" && (
             <div className="browser-banner">
-              浏览器预览模式：可配置项目与用例，实际网络发送请使用桌面应用。
+              {tr(
+                "浏览器预览模式：可配置项目与用例，实际网络发送请使用桌面应用。",
+              )}
             </div>
           )}
           <div className="page-scene" ref={scene}>
@@ -1121,13 +1180,13 @@ export default function App() {
                           : void enterConsole()
                   }
                 >
-                  {page === "review" ? "进入发送控制台" : "下一步"}
+                  {page === "review" ? tr("进入发送控制台") : tr("下一步")}
                   <ChevronRight size={15} />
                 </button>
               ) : (
                 <button onClick={() => setPage("project")}>
                   <Settings2 size={15} />
-                  项目设置
+                  {tr("项目设置")}
                 </button>
               )}
             </section>
@@ -1211,7 +1270,7 @@ export default function App() {
                     onApply={async (table) => {
                       const snapshot = workspaceRef.current;
                       if (snapshot !== ws)
-                        throw new Error("配置已更新，请重新检查导入结果。");
+                        throw new Error(tr("配置已更新，请重新检查导入结果。"));
                       const next = applyPointTable(
                         snapshot,
                         activeProject,
@@ -1222,7 +1281,9 @@ export default function App() {
                       validateWorkspace(next);
                       await putPointTables([table]);
                       if (workspaceRef.current !== snapshot)
-                        throw new Error("保存期间配置已更新，请重新应用点表。");
+                        throw new Error(
+                          tr("保存期间配置已更新，请重新应用点表。"),
+                        );
                       setWs(next);
                       setSelected(table.source.fieldId);
                       setFieldScope({ template: t.id, path: [] });
@@ -1247,7 +1308,7 @@ export default function App() {
                     <div className="panel-heading">
                       <div>
                         <Braces size={17} />
-                        <h2>报文构造</h2>
+                        <h2>{tr("报文构造")}</h2>
                       </div>
                       <div className="row">
                         <span className="packet-project-label">
@@ -1257,11 +1318,11 @@ export default function App() {
                     </div>
                     <div className="mode-tabs">
                       {[
-                        ["builder", "结构化报文"],
+                        ["builder", tr("结构化报文")],
                         ["hex", "HEX"],
-                        ["text", "文本"],
+                        ["text", tr("文本")],
                         ["json", "JSON"],
-                        ["file", "文件"],
+                        ["file", tr("文件")],
                       ].map(([id, name]) => (
                         <button
                           key={id}
@@ -1282,12 +1343,14 @@ export default function App() {
                             className="preview-error packet-layout-error"
                             role="alert"
                           >
-                            <strong>报文预览生成失败</strong>
+                            <strong>{tr("报文预览生成失败")}</strong>
                             <p>{previewError}</p>
                             <p>
                               {packet
-                                ? "下方显示当前结构的实际字节数。"
-                                : "各行独立计算字节数，无法构造的字段显示 —；请修正上述问题后重试整帧预览。"}
+                                ? tr("下方显示当前结构的实际字节数。")
+                                : tr(
+                                    "各行独立计算字节数，无法构造的字段显示 —；请修正上述问题后重试整帧预览。",
+                                  )}
                             </p>
                             <Button
                               variant="outline"
@@ -1295,12 +1358,15 @@ export default function App() {
                                 setSequence((version) => version + 1)
                               }
                             >
-                              重新预览
+                              {tr("重新预览")}
                             </Button>
                           </div>
                         )}
                         {path.length > 0 && (
-                          <nav className="field-path" aria-label="字段层级">
+                          <nav
+                            className="field-path"
+                            aria-label={tr("字段层级")}
+                          >
                             {levels.map((level, index) => (
                               <div className="row" key={index}>
                                 {index > 0 && <ChevronRight size={13} />}
@@ -1328,11 +1394,11 @@ export default function App() {
                           <table className="field-table">
                             <thead>
                               <tr>
-                                <th className="check-cell">启用</th>
-                                <th>字段名称</th>
-                                <th>类型</th>
-                                <th>值 / 规则</th>
-                                <th>字节</th>
+                                <th className="check-cell">{tr("启用")}</th>
+                                <th>{tr("字段名称")}</th>
+                                <th>{tr("类型")}</th>
+                                <th>{tr("值 / 规则")}</th>
+                                <th>{tr("字节")}</th>
                               </tr>
                             </thead>
                             <tbody>
@@ -1384,7 +1450,7 @@ export default function App() {
                                   >
                                     <td className="check-cell">
                                       <input
-                                        aria-label={`启用 ${f.name}`}
+                                        aria-label={`${tr("启用 ")}${f.name}`}
                                         type="checkbox"
                                         checked={f.enabled}
                                         onChange={(e) =>
@@ -1408,7 +1474,7 @@ export default function App() {
                                           path.length < MAX_FIELD_DEPTH && (
                                             <button
                                               className="icon-btn"
-                                              aria-label={`打开子字段 ${f.name}`}
+                                              aria-label={`${tr("打开子字段 ")}${f.name}`}
                                               onClick={(e) => {
                                                 e.stopPropagation();
                                                 selectScope(
@@ -1427,18 +1493,18 @@ export default function App() {
                                     </td>
                                     <td className="mono value-cell">
                                       {f.kind === "length"
-                                        ? "len(引用字段)"
+                                        ? tr("len(引用字段)")
                                         : [
                                               "crc16",
                                               "crc32",
                                               "sum8",
                                               "xor8",
                                             ].includes(f.kind)
-                                          ? `${f.kind}(引用字段)`
+                                          ? `${f.kind}${tr("(引用字段)")}`
                                           : f.kind === "group"
-                                            ? `${f.children.length} 个子字段 × ${f.repeat}`
+                                            ? `${f.children.length}${tr(" 个子字段 × ")}${f.repeat}`
                                             : f.kind === "datetime8"
-                                              ? "当前时间"
+                                              ? tr("当前时间")
                                               : f.value.slice(0, 120) || "—"}
                                     </td>
                                     <td
@@ -1456,8 +1522,8 @@ export default function App() {
                           </table>
                           {!siblings.length && (
                             <div className="empty-inline">
-                              {path.length ? "添加子字段" : "添加字段"}
-                              ，开始定义报文结构。
+                              {path.length ? tr("添加子字段") : tr("添加字段")}
+                              {tr("，开始定义报文结构。")}
                             </div>
                           )}
                         </div>
@@ -1471,12 +1537,12 @@ export default function App() {
                             }}
                           >
                             <Plus size={14} />
-                            添加字段
+                            {tr("添加字段")}
                           </Button>
                           <div className="row">
                             <button
                               className="icon-btn"
-                              aria-label="字段上移"
+                              aria-label={tr("字段上移")}
                               disabled={fieldIndex <= 0}
                               onClick={() => moveField(-1)}
                             >
@@ -1484,7 +1550,7 @@ export default function App() {
                             </button>
                             <button
                               className="icon-btn"
-                              aria-label="字段下移"
+                              aria-label={tr("字段下移")}
                               disabled={
                                 fieldIndex < 0 ||
                                 fieldIndex === siblings.length - 1
@@ -1495,7 +1561,7 @@ export default function App() {
                             </button>
                             <button
                               className="icon-btn"
-                              aria-label="复制字段"
+                              aria-label={tr("复制字段")}
                               disabled={!activeField || siblings.length >= 512}
                               onClick={() => {
                                 if (!activeField) return;
@@ -1514,7 +1580,7 @@ export default function App() {
                             </button>
                             <button
                               className="icon-btn"
-                              aria-label="删除字段"
+                              aria-label={tr("删除字段")}
                               disabled={!activeField}
                               onClick={() => {
                                 editFields((fields) =>
@@ -1552,12 +1618,14 @@ export default function App() {
                                         )
                                       )
                                         throw new Error(
-                                          "请先停止当前项目任务并关闭连接。",
+                                          tr(
+                                            "请先停止当前项目任务并关闭连接。",
+                                          ),
                                         );
                                       const snapshot = workspaceRef.current;
                                       if (snapshot !== ws || !catalog.table)
                                         throw new Error(
-                                          "点表已更新，请重新选择信号。",
+                                          tr("点表已更新，请重新选择信号。"),
                                         );
                                       const next = removePointSignals(
                                         snapshot,
@@ -1571,7 +1639,9 @@ export default function App() {
                                         await putPointTables([next.table]);
                                       if (workspaceRef.current !== snapshot)
                                         throw new Error(
-                                          "保存期间配置已更新，请重新选择信号后删除。",
+                                          tr(
+                                            "保存期间配置已更新，请重新选择信号后删除。",
+                                          ),
                                         );
                                       setWs(next.workspace);
                                       setNotice(
@@ -1609,17 +1679,17 @@ export default function App() {
                             onClick={() => rawInput.current?.click()}
                           >
                             <Upload size={14} />
-                            选择二进制文件
+                            {tr("选择二进制文件")}
                           </Button>
                         )}
                         <Textarea
-                          aria-label="发送内容"
+                          aria-label={tr("发送内容")}
                           spellCheck={false}
                           placeholder={
                             mode === "json"
                               ? '{ "type": "status", "value": 1 }'
                               : mode === "text"
-                                ? "输入待发送文本…"
+                                ? tr("输入待发送文本…")
                                 : "AA 55 01 00"
                           }
                           value={raw}
@@ -1632,7 +1702,7 @@ export default function App() {
                                 value={encoding}
                                 onValueChange={(v) => setEncoding(v)}
                               >
-                                <SelectTrigger aria-label="文本编码">
+                                <SelectTrigger aria-label={tr("文本编码")}>
                                   <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -1655,11 +1725,11 @@ export default function App() {
                                   checked={escape}
                                   onChange={(e) => setEscape(e.target.checked)}
                                 />
-                                处理转义字符
+                                {tr("处理转义字符")}
                               </label>
                             </>
                           )}
-                          <small>文件以 HEX 展示；最大 1 MiB</small>
+                          <small>{tr("文件以 HEX 展示；最大 1 MiB")}</small>
                         </div>
                       </div>
                     )}
@@ -1673,13 +1743,13 @@ export default function App() {
                       )}
                       <div className="preview">
                         <div className="preview-heading">
-                          <span>HEX 预览</span>
+                          <span>{tr("HEX 预览")}</span>
                           <div className="row">
                             <b>{packet?.bytes.length ?? 0} bytes</b>
                             <button
                               className="icon-btn"
-                              aria-label="导出预览为二进制"
-                              title="导出预览为二进制"
+                              aria-label={tr("导出预览为二进制")}
+                              title={tr("导出预览为二进制")}
                               disabled={!packet?.bytes.length || !!previewError}
                               onClick={() => {
                                 if (!packet?.bytes.length || previewError)
@@ -1690,7 +1760,8 @@ export default function App() {
                                     "export_packet",
                                     { bytes },
                                   );
-                                  if (file) setNotice(`已保存：${file}`);
+                                  if (file)
+                                    setNotice(`${tr("已保存：")}${file}`);
                                 });
                               }}
                             >
@@ -1698,7 +1769,7 @@ export default function App() {
                             </button>
                             <button
                               className="icon-btn"
-                              aria-label="复制 HEX"
+                              aria-label={tr("复制 HEX")}
                               disabled={!packet || !!previewError}
                               onClick={() =>
                                 action(() =>
@@ -1736,7 +1807,7 @@ export default function App() {
                                         } as CSSProperties)
                                       : undefined
                                   }
-                                  title={`${bytePath.map((span) => span.name).join(" / ") || (mode === "builder" ? "追加结尾" : "数据")} · 偏移 ${i} (0x${i.toString(16)})`}
+                                  title={`${bytePath.map((span) => span.name).join(" / ") || (mode === "builder" ? tr("追加结尾") : tr("数据"))}${tr(" · 偏移 ")}${i} (0x${i.toString(16)})`}
                                   onClick={() =>
                                     field &&
                                     selectScope(
@@ -1756,22 +1827,22 @@ export default function App() {
                             })}
                           </div>
                         ) : (
-                          <span className="muted">正在构造…</span>
+                          <span className="muted">{tr("正在构造…")}</span>
                         )}
                         <div className="preview-footer">
                           <span>
                             {mode === "builder" && activeField
-                              ? `${activeField.name} · 首次偏移 ${activeSpan?.length ? activeSpan.offset : "—"}`
+                              ? `${activeField.name}${tr(" · 首次偏移 ")}${activeSpan?.length ? activeSpan.offset : "—"}`
                               : mode === "builder"
-                                ? "点击字节定位字段"
-                                : "字节偏移从 0 开始"}
+                                ? tr("点击字节定位字段")
+                                : tr("字节偏移从 0 开始")}
                             {packet &&
                               packet.bytes.length > 4096 &&
-                              " · 仅显示前 4096 字节"}
+                              tr(" · 仅显示前 4096 字节")}
                           </span>
                           <span>
                             {mode === "builder"
-                              ? "按字段字节序编码"
+                              ? tr("按字段字节序编码")
                               : encoding.toUpperCase()}
                           </span>
                         </div>
@@ -1789,7 +1860,7 @@ export default function App() {
                     >
                       <div>
                         <Settings2 size={16} />
-                        <h2>字段属性</h2>
+                        <h2>{tr("字段属性")}</h2>
                         {activeField && (
                           <span
                             className="conductor-mark"
@@ -1799,12 +1870,12 @@ export default function App() {
                         )}
                       </div>
                       <span className="subtle">
-                        {activeField?.kind || "未选择"}
+                        {activeField?.kind || tr("未选择")}
                       </span>
                     </div>
                     {mode === "builder" && activeField ? (
                       <div className="inspector-body">
-                        <Label name="字段名称">
+                        <Label name={tr("字段名称")}>
                           <Input
                             value={activeField.name}
                             onChange={(e) =>
@@ -1812,7 +1883,7 @@ export default function App() {
                             }
                           />
                         </Label>
-                        <Label name="字段类型">
+                        <Label name={tr("字段类型")}>
                           <Select
                             value={activeField.kind}
                             onValueChange={(v) =>
@@ -1829,7 +1900,7 @@ export default function App() {
                             <SelectContent>
                               {Object.entries(kinds).map(([k, label]) => (
                                 <SelectItem key={k} value={k}>
-                                  {label}
+                                  {tr(label)}
                                 </SelectItem>
                               ))}
                             </SelectContent>
@@ -1862,13 +1933,13 @@ export default function App() {
                               onClick={() => fieldInput.current?.click()}
                             >
                               <Upload size={13} />
-                              加载文件
+                              {tr("加载文件")}
                             </Button>
                           )}
                         </FieldValueEditor>
                         <div className="form-grid">
                           {activeField.kind !== "datetime8" && (
-                            <Label name="字节序">
+                            <Label name={tr("字节序")}>
                               <Select
                                 value={activeField.endian}
                                 onValueChange={(v) =>
@@ -1879,13 +1950,17 @@ export default function App() {
                                   <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                  <SelectItem value="le">小端 LE</SelectItem>
-                                  <SelectItem value="be">大端 BE</SelectItem>
+                                  <SelectItem value="le">
+                                    {tr("小端 LE")}
+                                  </SelectItem>
+                                  <SelectItem value="be">
+                                    {tr("大端 BE")}
+                                  </SelectItem>
                                 </SelectContent>
                               </Select>
                             </Label>
                           )}
-                          <Label name="重复次数">
+                          <Label name={tr("重复次数")}>
                             <Input
                               value={activeField.repeat}
                               onChange={(e) =>
@@ -1897,8 +1972,10 @@ export default function App() {
                         {activeField.kind === "datetime8" && (
                           <>
                             <Label
-                              name="时区偏移 / 分钟"
-                              hint="UTC 填 0，北京时间（UTC+08:00）填 480。"
+                              name={tr("时区偏移 / 分钟")}
+                              hint={tr(
+                                "UTC 填 0，北京时间（UTC+08:00）填 480。",
+                              )}
                             >
                               <DateTimeOffsetInput
                                 key={JSON.stringify([
@@ -1918,8 +1995,10 @@ export default function App() {
                               />
                             </Label>
                             <Label
-                              name="毫秒编码"
-                              hint="只影响最后两个字节。前六字节按年、月、日、时、分、秒输出。"
+                              name={tr("毫秒编码")}
+                              hint={tr(
+                                "只影响最后两个字节。前六字节按年、月、日、时、分、秒输出。",
+                              )}
                             >
                               <Select
                                 value={dateTimeConfig.millisEncoding}
@@ -1940,7 +2019,7 @@ export default function App() {
                                   {Object.entries(millisEncodings).map(
                                     ([id, label]) => (
                                       <SelectItem key={id} value={id}>
-                                        {label}
+                                        {tr(label)}
                                       </SelectItem>
                                     ),
                                   )}
@@ -1955,12 +2034,12 @@ export default function App() {
                               }
                             >
                               <RotateCcw size={14} />
-                              刷新时间预览
+                              {tr("刷新时间预览")}
                             </Button>
                           </>
                         )}
                         {activeField.kind === "string" && (
-                          <Label name="字符编码">
+                          <Label name={tr("字符编码")}>
                             <Select
                               value={activeField.encoding}
                               onValueChange={(v) =>
@@ -1993,14 +2072,14 @@ export default function App() {
                             <Label
                               name={
                                 activeField.kind === "length"
-                                  ? "输出宽度 / 字节"
-                                  : "固定长度 / 字节"
+                                  ? tr("输出宽度 / 字节")
+                                  : tr("固定长度 / 字节")
                               }
                             >
                               <Input
                                 type="number"
                                 min={0}
-                                placeholder="自动"
+                                placeholder={tr("自动")}
                                 value={activeField.size ?? ""}
                                 onChange={(e) =>
                                   updateField({
@@ -2015,8 +2094,8 @@ export default function App() {
                             <Label
                               name={
                                 activeField.kind === "length"
-                                  ? "长度偏移"
-                                  : "补齐字节 / 十进制"
+                                  ? tr("长度偏移")
+                                  : tr("补齐字节 / 十进制")
                               }
                             >
                               <Num
@@ -2045,7 +2124,7 @@ export default function App() {
                         {["string", "hex", "file", "group"].includes(
                           activeField.kind,
                         ) && (
-                          <Label name="补齐方向">
+                          <Label name={tr("补齐方向")}>
                             <Select
                               value={activeField.padSide ?? "end"}
                               onValueChange={(v) =>
@@ -2058,8 +2137,12 @@ export default function App() {
                                 <SelectValue />
                               </SelectTrigger>
                               <SelectContent>
-                                <SelectItem value="start">前补齐</SelectItem>
-                                <SelectItem value="end">后补齐</SelectItem>
+                                <SelectItem value="start">
+                                  {tr("前补齐")}
+                                </SelectItem>
+                                <SelectItem value="end">
+                                  {tr("后补齐")}
+                                </SelectItem>
                               </SelectContent>
                             </Select>
                           </Label>
@@ -2075,7 +2158,7 @@ export default function App() {
                                 updateField({ truncate: e.target.checked })
                               }
                             />
-                            允许截断超长内容
+                            {tr("允许截断超长内容")}
                           </label>
                         )}
                         {["length", "crc16", "crc32", "sum8", "xor8"].includes(
@@ -2088,8 +2171,8 @@ export default function App() {
                           />
                         )}
                         <details>
-                          <summary>条件输出</summary>
-                          <Label name="变量名（留空关闭）">
+                          <summary>{tr("条件输出")}</summary>
+                          <Label name={tr("变量名（留空关闭）")}>
                             <Input
                               value={activeField.condition?.variable || ""}
                               onChange={(e) =>
@@ -2106,7 +2189,7 @@ export default function App() {
                             />
                           </Label>
                           {activeField.condition && (
-                            <Label name="等于">
+                            <Label name={tr("等于")}>
                               <Input
                                 value={activeField.condition.equals}
                                 onChange={(e) =>
@@ -2132,15 +2215,16 @@ export default function App() {
                                 )
                               }
                             >
-                              编辑子字段 <ChevronRight size={14} />
+                              {tr("编辑子字段")} <ChevronRight size={14} />
                             </Button>
                           )}
                         {["crc16", "crc32"].includes(activeField.kind) && (
                           <details>
-                            <summary>自定义 CRC 参数</summary>
+                            <summary>{tr("自定义 CRC 参数")}</summary>
                             <p className="help-text">
-                              CRC16 默认 MODBUS；CRC32 默认
-                              ISO-HDLC。反射模式使用反射多项式。null 恢复默认。
+                              {tr(
+                                "CRC16 默认 MODBUS；CRC32 默认 ISO-HDLC。反射模式使用反射多项式。null 恢复默认。",
+                              )}
                             </p>
                             <JsonEditor
                               key={`${activeField.id}-crc`}
@@ -2160,7 +2244,7 @@ export default function App() {
                                       reflected: true,
                                     })
                               }
-                              label="CRC 参数 JSON"
+                              label={tr("CRC 参数 JSON")}
                               onApply={(v) => {
                                 const check = {
                                   ...t,
@@ -2173,16 +2257,16 @@ export default function App() {
                           </details>
                         )}
                         <div className="field-id">
-                          字段 ID <code>{activeField.id}</code>
+                          {tr("字段 ID")} <code>{activeField.id}</code>
                         </div>
                       </div>
                     ) : (
                       <div className="inspector-empty">
                         <Braces size={28} />
                         <p>
-                          选择一个字段
+                          {tr("选择一个字段")}
                           <br />
-                          编辑它的编码规则
+                          {tr("编辑它的编码规则")}
                         </p>
                       </div>
                     )}
@@ -2191,10 +2275,10 @@ export default function App() {
                 <div className="packet-setup-footer panel">
                   <span>
                     <Check size={16} />
-                    动态字段会在每次实际发送时重新构造。
+                    {tr("动态字段会在每次实际发送时重新构造。")}
                   </span>
                   <Button onClick={() => setPage("review")}>
-                    检查配置并继续
+                    {tr("检查配置并继续")}
                     <ChevronRight size={15} />
                   </Button>
                 </div>
@@ -2203,13 +2287,15 @@ export default function App() {
             {page === "templates" && (
               <section className="panel template-page">
                 <div className="panel-heading">
-                  <h2>模板库 · {ws.templates.length}</h2>
+                  <h2>
+                    {tr("模板库 ·")} {ws.templates.length}
+                  </h2>
                   <div className="row">
                     <button
                       onClick={() => {
                         const preset: Template = {
                           id: uid(),
-                          name: "Excel 信号表模板",
+                          name: tr("Excel 信号表模板"),
                           mode: "excel",
                           description: "",
                           fields: [],
@@ -2224,18 +2310,18 @@ export default function App() {
                         setPage("workbench");
                       }}
                     >
-                      Excel 信号表模板
+                      {tr("Excel 信号表模板")}
                     </button>
                     <button onClick={() => importInput.current?.click()}>
                       <Upload size={14} />
-                      导入
+                      {tr("导入")}
                     </button>
                     <button
                       className="primary"
                       onClick={() => {
                         const next: Template = {
                           id: uid(),
-                          name: "空模板",
+                          name: tr("空模板"),
                           mode: "manual",
                           description: "",
                           fields: [],
@@ -2250,7 +2336,7 @@ export default function App() {
                       }}
                     >
                       <Plus size={14} />
-                      空模板
+                      {tr("空模板")}
                     </button>
                   </div>
                 </div>
@@ -2265,8 +2351,8 @@ export default function App() {
                     <div>
                       <strong>{template.name}</strong>
                       <p>
-                        {template.description || "自定义协议模板"} ·{" "}
-                        {template.fields.length} 个字段
+                        {template.description || tr("自定义协议模板")} ·{" "}
+                        {template.fields.length} {tr("个字段")}
                       </p>
                     </div>
                     <button
@@ -2279,7 +2365,7 @@ export default function App() {
                         setPage("workbench");
                       }}
                     >
-                      在工作台打开
+                      {tr("在工作台打开")}
                     </button>
                     <button
                       className="icon-btn"
@@ -2317,9 +2403,9 @@ export default function App() {
                   </div>
                 ))}
                 <div className="template-edit">
-                  <h3>当前模板信息</h3>
+                  <h3>{tr("当前模板信息")}</h3>
                   <div className="form-grid">
-                    <Label name="模板名称">
+                    <Label name={tr("模板名称")}>
                       <input
                         value={t.name}
                         onChange={(e) =>
@@ -2327,7 +2413,7 @@ export default function App() {
                         }
                       />
                     </Label>
-                    <Label name="描述">
+                    <Label name={tr("描述")}>
                       <input
                         value={t.description}
                         onChange={(e) =>
@@ -2337,11 +2423,11 @@ export default function App() {
                     </Label>
                   </div>
                   <details>
-                    <summary>完整模板 JSON · 高级编辑</summary>
+                    <summary>{tr("完整模板 JSON · 高级编辑")}</summary>
                     <JsonEditor
                       key={`${t.id}-${page}`}
                       value={t}
-                      label="完整模板 JSON"
+                      label={tr("完整模板 JSON")}
                       onApply={(v) => {
                         validateTemplate(v);
                         updateTemplate({
@@ -2396,7 +2482,9 @@ export default function App() {
                       setSuffix(p.suffix);
                       if (p.mode === "builder") {
                         if (ws.templates.length >= 100)
-                          throw new Error("模板数量已达上限，请先清理模板。");
+                          throw new Error(
+                            tr("模板数量已达上限，请先清理模板。"),
+                          );
                         const restored: Template = {
                           id: uid(),
                           name: `历史报文 ${time(entry.time)}`,
@@ -2435,7 +2523,7 @@ export default function App() {
               />
             )}
             <footer className="app-footer">
-              <span>SendP · 让协议调试清晰可见</span>
+              <span>{tr("SendP · 让协议调试清晰可见")}</span>
               <span>Rust + Tauri 2</span>
             </footer>
           </div>
@@ -2490,57 +2578,70 @@ export default function App() {
               className="modal"
               role="dialog"
               aria-modal="true"
-              aria-label="使用说明"
+              aria-label={tr("使用说明")}
               onClick={(e) => e.stopPropagation()}
             >
               <div className="panel-heading">
-                <h2>开始使用 SendP</h2>
+                <h2>{tr("开始使用 SendP")}</h2>
                 <button
                   className="icon-btn"
-                  aria-label="关闭弹窗"
+                  aria-label={tr("关闭弹窗")}
                   onClick={() => setModal(null)}
                 >
                   <X size={18} />
                 </button>
               </div>
               <div className="modal-body help-content">
-                <p>1. 在项目配置中添加 TCP 客户端、TCP 服务端或 UDP 地址。</p>
                 <p>
-                  2.
-                  在结构化编辑器添加字段，设置值、编码、长度和校验范围。选择字节可定位字段。
+                  {tr(
+                    "1. 在项目配置中添加 TCP 客户端、TCP 服务端或 UDP 地址。",
+                  )}
                 </p>
                 <p>
-                  3.
-                  在字段属性中填写默认值，设置“用例变量名”后可在发送用例中单独覆盖。
-                  序号由后端维护，每次构造动态字段。
+                  {tr(
+                    "2. 在结构化编辑器添加字段，设置值、编码、长度和校验范围。选择字节可定位字段。",
+                  )}
                 </p>
                 <p>
-                  4.
-                  进入发送控制台，创建用例、选择信号和地址，再设置间隔与次数。0
-                  次代表持续，停止按钮随时可用。
+                  {tr(
+                    "3. 在字段属性中填写默认值，设置“用例变量名”后可在发送用例中单独覆盖。 序号由后端维护，每次构造动态字段。",
+                  )}
                 </p>
                 <p>
-                  5. 打开用例顶部的「多列车模拟」，填写车号范围（如
-                  0001-0030）和错峰间隔。使用模板车号变量或指定文本字段，TCP
-                  客户端或 UDP 地址的本地端口设为 0。
+                  {tr(
+                    "4. 进入发送控制台，创建用例、选择信号和地址，再设置间隔与次数。0 次代表持续，停止按钮随时可用。",
+                  )}
                 </p>
                 <p>
-                  6.
-                  在「故障场景」中加入信号，设置各阶段的时长和目标值。点击「预览各阶段」可在本机检查组包结果。单轮场景结束后自动停止。
+                  {tr(
+                    "5. 打开用例顶部的「多列车模拟」，填写车号范围（如 0001-0030）和错峰间隔。使用模板车号变量或指定文本字段，TCP 客户端或 UDP 地址的本地端口设为 0。",
+                  )}
                 </p>
                 <p>
-                  7.
-                  如需定时发送，设置本机启动日期、时间，可选自动停止和每天重复。保存后再点击「启用定时」。请保持应用运行和电脑唤醒，重新打开应用需再次启用。
+                  {tr(
+                    "6. 在「故障场景」中加入信号，设置各阶段的时长和目标值。点击「预览各阶段」可在本机检查组包结果。单轮场景结束后自动停止。",
+                  )}
                 </p>
                 <p>
-                  8.
-                  在运行事件查看任务状态，在发送历史按车号核对实际写入的内容。发送成功表示本地网络写入成功。
+                  {tr(
+                    "7. 如需定时发送，设置本机启动日期、时间，可选自动停止和每天重复。保存后再点击「启用定时」。请保持应用运行和电脑唤醒，重新打开应用需再次启用。",
+                  )}
                 </p>
                 <p>
-                  模板及连接配置自动保存到本机。日志仅保留在当前会话，发送历史有界保存在本地；可导出
-                  JSON 归档。正在运行的任务使用启动时的报文快照。
+                  {tr(
+                    "8. 在运行事件查看任务状态，在发送历史按车号核对实际写入的内容。发送成功表示本地网络写入成功。",
+                  )}
                 </p>
-                <p>详细协议规则、字段 JSON 示例和开发方式见项目 docs 目录。</p>
+                <p>
+                  {tr(
+                    "模板及连接配置自动保存到本机。日志仅保留在当前会话，发送历史有界保存在本地；可导出 JSON 归档。正在运行的任务使用启动时的报文快照。",
+                  )}
+                </p>
+                <p>
+                  {tr(
+                    "详细协议规则、字段 JSON 示例和开发方式见项目 docs 目录。",
+                  )}
+                </p>
               </div>
             </section>
           </div>

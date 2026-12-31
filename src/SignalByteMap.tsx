@@ -1,3 +1,4 @@
+import { translate as tr } from "./language";
 import { useMemo, useState } from "react";
 import { ChevronDown, Grid2X2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -50,7 +51,10 @@ export default function SignalByteMap({ table }: { table: PointTable }) {
     locate(signal.offset, signal.kind === "BOOLEAN1" ? signal.bit : undefined);
   }
   return (
-    <section className="panel signal-byte-map" aria-label="字节／位占用图">
+    <section
+      className="panel signal-byte-map"
+      aria-label={tr("字节／位占用图")}
+    >
       <button
         type="button"
         className="signal-map-heading"
@@ -60,29 +64,35 @@ export default function SignalByteMap({ table }: { table: PointTable }) {
       >
         <span>
           <Grid2X2 size={17} />
-          <strong>字节／位占用图</strong>
+          <strong>{tr("字节／位占用图")}</strong>
         </span>
         <span className="signal-map-summary">
           {payloadLength.toLocaleString()} B ·{" "}
-          {table.signals.length.toLocaleString()} 个信号
-          {map.conflictBits > 0 && <em>{map.conflicts.length} 个字节有重叠</em>}
+          {table.signals.length.toLocaleString()} {tr("个信号")}
+          {map.conflictBits > 0 && (
+            <em>
+              {map.conflicts.length} {tr("个字节有重叠")}
+            </em>
+          )}
           <ChevronDown size={16} className={open ? "is-open" : ""} />
-          {open ? "收起" : "展开"}
+          {open ? tr("收起") : tr("展开")}
         </span>
       </button>
       {open && (
         <div id="signal-map-content" className="signal-map-content">
           <p className="signal-map-help">
-            按导入点表的字节偏移展示 {baseOffset}–{end}；载荷内偏移从 0
-            开始。整数与浮点数占完整字节，布尔信号仅占指定位。此图展示配置占用，不表示实时值或实际报文头位置。
+            {tr("按导入点表的字节偏移展示")} {baseOffset}–{end}
+            {tr(
+              "；载荷内偏移从 0 开始。整数与浮点数占完整字节，布尔信号仅占指定位。此图展示配置占用，不表示实时值或实际报文头位置。",
+            )}
           </p>
           <div className="signal-map-tools">
             <label className="signal-map-search">
-              查找信号
+              {tr("查找信号")}
               <Input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="输入 VID、信号名称或描述"
+                placeholder={tr("输入 VID、信号名称或描述")}
               />
             </label>
             <form
@@ -103,7 +113,7 @@ export default function SignalByteMap({ table }: { table: PointTable }) {
               }}
             >
               <label>
-                点表字节偏移
+                {tr("点表字节偏移")}
                 <Input
                   value={jump}
                   onChange={(e) => setJump(e.target.value)}
@@ -112,7 +122,7 @@ export default function SignalByteMap({ table }: { table: PointTable }) {
                 />
               </label>
               <Button type="submit" variant="outline">
-                定位字节
+                {tr("定位字节")}
               </Button>
             </form>
           </div>
@@ -122,11 +132,11 @@ export default function SignalByteMap({ table }: { table: PointTable }) {
             </p>
           )}
           {query.trim() && (
-            <div className="signal-map-results" aria-label="信号查找结果">
+            <div className="signal-map-results" aria-label={tr("信号查找结果")}>
               <p role="status">
                 {matches.length
                   ? `找到 ${matches.length} 个信号${matches.length > 20 ? "，显示前 20 个，请缩小查询范围" : ""}`
-                  : "没有匹配的信号，请更换 VID 或名称。"}
+                  : tr("没有匹配的信号，请更换 VID 或名称。")}
               </p>
               {matches.slice(0, 20).map((s) => (
                 <button
@@ -144,13 +154,15 @@ export default function SignalByteMap({ table }: { table: PointTable }) {
             </div>
           )}
           <div className="signal-map-legend">
-            <span>— 未占用</span>
+            <span>{tr("— 未占用")}</span>
             <span className="occupied">
-              占用：{map.occupiedBits.toLocaleString()} 位
+              {tr("占用：")}
+              {map.occupiedBits.toLocaleString()} {tr("位")}
             </span>
-            <span className="selected">已选信号</span>
+            <span className="selected">{tr("已选信号")}</span>
             <span className="conflict">
-              重叠：{map.conflictBits.toLocaleString()} 位
+              {tr("重叠：")}
+              {map.conflictBits.toLocaleString()} {tr("位")}
             </span>
             {map.conflicts.length > 0 && (
               <Button
@@ -163,7 +175,7 @@ export default function SignalByteMap({ table }: { table: PointTable }) {
                   locate(next);
                 }}
               >
-                定位下一处重叠
+                {tr("定位下一处重叠")}
               </Button>
             )}
           </div>
@@ -171,13 +183,14 @@ export default function SignalByteMap({ table }: { table: PointTable }) {
             <div
               className="signal-map-grid-wrap"
               tabIndex={0}
-              aria-label="位占用表，可横向滚动"
+              aria-label={tr("位占用表，可横向滚动")}
             >
               <table className="signal-map-grid">
                 <thead>
                   <tr>
                     <th scope="col">
-                      点表偏移<small>载荷内偏移</small>
+                      {tr("点表偏移")}
+                      <small>{tr("载荷内偏移")}</small>
                     </th>
                     {BITS.map((bit) => (
                       <th scope="col" key={bit}>
@@ -259,21 +272,21 @@ export default function SignalByteMap({ table }: { table: PointTable }) {
             </div>
             <aside
               className="signal-map-detail"
-              aria-label="占用信号详情"
+              aria-label={tr("占用信号详情")}
               aria-live="polite"
             >
               <h3>
-                字节 {position.offset}
+                {tr("字节")} {position.offset}
                 {position.bit !== undefined
                   ? ` / bit ${position.bit}`
-                  : " · 全部位"}
+                  : tr(" · 全部位")}
               </h3>
               <p>
-                载荷内偏移 +{position.offset - baseOffset} · {owners.length}{" "}
-                个信号
+                {tr("载荷内偏移 +")}
+                {position.offset - baseOffset} · {owners.length} {tr("个信号")}
               </p>
               {owners.length === 0 ? (
-                <p>此位置未被点表信号占用。</p>
+                <p>{tr("此位置未被点表信号占用。")}</p>
               ) : (
                 owners
                   .slice(detailPage * 50, (detailPage + 1) * 50)
@@ -290,30 +303,33 @@ export default function SignalByteMap({ table }: { table: PointTable }) {
                         {s.kind} · {signalPosition(s)}
                       </span>
                       {s.description && <span>{s.description}</span>}
-                      <small>Excel 第 {s.row} 行 · 点击高亮完整占用范围</small>
+                      <small>
+                        {tr("Excel 第")} {s.row}{" "}
+                        {tr("行 · 点击高亮完整占用范围")}
+                      </small>
                     </button>
                   ))
               )}
               {owners.length > 50 && (
                 <div className="signal-map-detail-pager">
                   <span>
-                    第 {detailPage * 50 + 1}–
-                    {Math.min((detailPage + 1) * 50, owners.length)} 个 / 共{" "}
-                    {owners.length} 个
+                    {tr("第")} {detailPage * 50 + 1}–
+                    {Math.min((detailPage + 1) * 50, owners.length)}{" "}
+                    {tr("个 / 共")} {owners.length} {tr("个")}
                   </span>
                   <Button
                     variant="outline"
                     disabled={detailPage === 0}
                     onClick={() => setDetailPage(detailPage - 1)}
                   >
-                    上一页信号
+                    {tr("上一页信号")}
                   </Button>
                   <Button
                     variant="outline"
                     disabled={(detailPage + 1) * 50 >= owners.length}
                     onClick={() => setDetailPage(detailPage + 1)}
                   >
-                    下一页信号
+                    {tr("下一页信号")}
                   </Button>
                 </div>
               )}
@@ -321,7 +337,7 @@ export default function SignalByteMap({ table }: { table: PointTable }) {
           </div>
           <div className="signal-map-pager">
             <span aria-live="polite">
-              点表字节 {start}–{stop} / {baseOffset}–{end}
+              {tr("点表字节")} {start}–{stop} / {baseOffset}–{end}
             </span>
             <div>
               <Button
@@ -329,14 +345,14 @@ export default function SignalByteMap({ table }: { table: PointTable }) {
                 disabled={page === 0}
                 onClick={() => setPage(page - 1)}
               >
-                上一页字节
+                {tr("上一页字节")}
               </Button>
               <Button
                 variant="outline"
                 disabled={stop === end}
                 onClick={() => setPage(page + 1)}
               >
-                下一页字节
+                {tr("下一页字节")}
               </Button>
             </div>
           </div>

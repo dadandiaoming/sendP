@@ -1,3 +1,4 @@
+import { translate as tr } from "./language";
 import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
@@ -114,7 +115,7 @@ export default function GenerationPreview({
           )
         }
       >
-        {busy ? "生成中…" : scene ? "预览各阶段" : "预览 3 帧"}
+        {busy ? tr("生成中…") : scene ? tr("预览各阶段") : tr("预览 3 帧")}
       </Button>
       {error && (
         <span role="alert" className="simulation-warning">
@@ -126,20 +127,20 @@ export default function GenerationPreview({
           <p>
             {result.train && `列车 ${result.train} · `}
             {scene
-              ? "取首轮各阶段按发送间隔计算的最后一帧。"
-              : "预览帧序号为 0、1、2。"}
-            仅在本机组包，随机和时间值可能与实际发送不同。
+              ? tr("取首轮各阶段按发送间隔计算的最后一帧。")
+              : tr("预览帧序号为 0、1、2。")}
+            {tr("仅在本机组包，随机和时间值可能与实际发送不同。")}
           </p>
           <table className="console-table">
             <thead>
               <tr>
-                <th>信号</th>
+                <th>{tr("信号")}</th>
                 {result.frames.map((frame, index) => (
                   <th key={index}>
                     {frame.label}
                     {scene && (
                       <small>
-                        帧 {frame.iteration} · {frame.elapsedMs} ms
+                        {tr("帧")} {frame.iteration} · {frame.elapsedMs} ms
                       </small>
                     )}
                   </th>

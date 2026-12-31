@@ -1,3 +1,4 @@
+import { translate as tr } from "./language";
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { BitOffsetWarning } from "./pointImport";
@@ -19,20 +20,19 @@ export default function SignalBitOffsetWarnings({
   if (!warnings.length) return null;
   const current = Math.min(page, Math.ceil(warnings.length / PAGE_SIZE) - 1);
   return (
-    <section className="point-bit-warnings" aria-label="非零位偏移警告">
-      <h4>位偏移非零，请核对后再导入 · {warnings.length} 个信号</h4>
+    <section className="point-bit-warnings" aria-label={tr("非零位偏移警告")}>
+      <h4>
+        {tr("位偏移非零，请核对后再导入 ·")} {warnings.length} {tr("个信号")}
+      </h4>
       <p role="alert">
-        本工具对
-        UNSIGNED8、UNSIGNED16、UNSIGNED32、INTEGER8、INTEGER16、INTEGER32
-        等非布尔数值类型按完整字节编码，位偏移应为 0。以下信号的 Excel
-        位偏移不为 0，导入后将忽略原位偏移并按 0
-        编码；请确认这符合你的协议。此警告本身不阻止导入，原始 Excel
-        不会被修改。
+        {tr(
+          "本工具对 UNSIGNED8、UNSIGNED16、UNSIGNED32、INTEGER8、INTEGER16、INTEGER32 等非布尔数值类型按完整字节编码，位偏移应为 0。以下信号的 Excel 位偏移不为 0，导入后将忽略原位偏移并按 0 编码；请确认这符合你的协议。此警告本身不阻止导入，原始 Excel 不会被修改。",
+        )}
       </p>
       <div
         className="point-preview"
         tabIndex={0}
-        aria-label="非零位偏移信号表，可滚动"
+        aria-label={tr("非零位偏移信号表，可滚动")}
       >
         <table>
           <thead>
@@ -40,8 +40,8 @@ export default function SignalBitOffsetWarnings({
               {[
                 "Excel行号",
                 "VID",
-                "信号名称",
-                "类型",
+                tr("信号名称"),
+                tr("类型"),
                 "包ID",
                 "Excel字节偏移",
                 "原位偏移",
@@ -73,23 +73,23 @@ export default function SignalBitOffsetWarnings({
       </div>
       <div className="point-import-actions">
         <span aria-live="polite">
-          第 {current * PAGE_SIZE + 1}–
-          {Math.min((current + 1) * PAGE_SIZE, warnings.length)} 行 / 共{" "}
-          {warnings.length} 行
+          {tr("第")} {current * PAGE_SIZE + 1}–
+          {Math.min((current + 1) * PAGE_SIZE, warnings.length)} {tr("行 / 共")}{" "}
+          {warnings.length} {tr("行")}
         </span>
         <Button
           variant="outline"
           disabled={!current}
           onClick={() => setPage(current - 1)}
         >
-          上一页
+          {tr("上一页")}
         </Button>
         <Button
           variant="outline"
           disabled={(current + 1) * PAGE_SIZE >= warnings.length}
           onClick={() => setPage(current + 1)}
         >
-          下一页
+          {tr("下一页")}
         </Button>
         <Button
           variant="outline"
@@ -106,7 +106,7 @@ export default function SignalBitOffsetWarnings({
                   2,
                 ),
               });
-              if (path) setStatus(`已保存：${path}`);
+              if (path) setStatus(`${tr("已保存：")}${path}`);
             } catch (e) {
               setStatus(`导出失败：${String(e)}`);
             } finally {
@@ -114,7 +114,7 @@ export default function SignalBitOffsetWarnings({
             }
           }}
         >
-          {saving ? "导出中…" : "导出全部警告明细"}
+          {saving ? tr("导出中…") : tr("导出全部警告明细")}
         </Button>
       </div>
       {status && <p role="status">{status}</p>}

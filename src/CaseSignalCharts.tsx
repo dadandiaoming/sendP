@@ -1,3 +1,4 @@
+import { translate as tr, locale } from "./language";
 import { generatorLabel } from "./signalGenerators";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -34,13 +35,13 @@ export type ChartCase = {
   signals: CaseSignal[];
 };
 const time = (timestamp: number) =>
-  new Date(timestamp).toLocaleTimeString("zh-CN", { hour12: false }) +
+  new Date(timestamp).toLocaleTimeString(locale(), { hour12: false }) +
   "." +
   String(Math.floor(timestamp % 1000)).padStart(3, "0");
 const number = (value: number) =>
   Math.abs(value) >= 1e7 || (value !== 0 && Math.abs(value) < 0.001)
     ? value.toExponential(3)
-    : new Intl.NumberFormat("zh-CN", { maximumSignificantDigits: 7 }).format(
+    : new Intl.NumberFormat(locale(), { maximumSignificantDigits: 7 }).format(
         value,
       );
 
@@ -352,16 +353,16 @@ export default function CaseSignalCharts({
 
   const casePicker = (
     <label>
-      选择用例
+      {tr("选择用例")}
       <Select
         value={selected?.key ?? "none"}
         onValueChange={(v) => onSelect(v === "none" ? "" : v)}
       >
-        <SelectTrigger aria-label="图表用例">
-          <SelectValue placeholder="请选择用例" />
+        <SelectTrigger aria-label={tr("图表用例")}>
+          <SelectValue placeholder={tr("请选择用例")} />
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value="none">请选择用例</SelectItem>
+          <SelectItem value="none">{tr("请选择用例")}</SelectItem>
           {cases.map((c) => (
             <SelectItem key={c.key} value={c.key}>
               {c.item.name}
@@ -374,16 +375,18 @@ export default function CaseSignalCharts({
   return (
     <section
       className="panel case-signal-charts"
-      aria-label="用例信号发送值图表"
+      aria-label={tr("用例信号发送值图表")}
     >
       <div className="signal-charts-heading">
         <div>
-          <h2>实际信号与曲线</h2>
+          <h2>{tr("实际信号与曲线")}</h2>
           <p>
-            选择用例、列车或地址查看实际发送值；可同时勾选多列车叠加对比，悬浮曲线查看对应时刻，勾选信号可切换观察内容。
+            {tr(
+              "选择用例、列车或地址查看实际发送值；可同时勾选多列车叠加对比，悬浮曲线查看对应时刻，勾选信号可切换观察内容。",
+            )}
           </p>
         </div>
-        <span className="trace-source-badge">实际发送采样</span>
+        <span className="trace-source-badge">{tr("实际发送采样")}</span>
       </div>
       {caseActions && (
         <div className="trace-case-context">
@@ -400,19 +403,20 @@ export default function CaseSignalCharts({
           <div className="trace-target-control">
             <span>
               {selected?.item.fleet
-                ? "观察列车与地址（可多选）"
-                : "观察地址（可多选）"}
+                ? tr("观察列车与地址（可多选）")
+                : tr("观察地址（可多选）")}
             </span>
             <Button
               type="button"
               variant="outline"
               className="trace-target-toggle"
-              aria-label="图表目标地址"
+              aria-label={tr("图表目标地址")}
               aria-expanded={showTargetPicker}
               onClick={() => setShowTargetPicker((value) => !value)}
             >
               <span>
-                选择观察目标 · {activeTargetIds.length} / {targets.length}
+                {tr("选择观察目标 ·")} {activeTargetIds.length} /{" "}
+                {targets.length}
               </span>
               <ChevronDown size={14} />
             </Button>
@@ -420,10 +424,10 @@ export default function CaseSignalCharts({
         ) : (
           <label>
             {selected?.item.fleet
-              ? "观察列车与地址"
+              ? tr("观察列车与地址")
               : caseActions
-                ? "观察地址（仅切换曲线）"
-                : "目标地址"}
+                ? tr("观察地址（仅切换曲线）")
+                : tr("目标地址")}
             <Select
               disabled={!selected || !addresses.length}
               value={observed}
@@ -435,9 +439,11 @@ export default function CaseSignalCharts({
                 setHoveredAt(null);
               }}
             >
-              <SelectTrigger aria-label="图表目标地址">
+              <SelectTrigger aria-label={tr("图表目标地址")}>
                 <SelectValue
-                  placeholder={addresses.length ? "选择地址" : "尚无发送地址"}
+                  placeholder={
+                    addresses.length ? tr("选择地址") : tr("尚无发送地址")
+                  }
                 />
               </SelectTrigger>
               <SelectContent>
@@ -451,7 +457,7 @@ export default function CaseSignalCharts({
           </label>
         )}
         <label>
-          时间范围
+          {tr("时间范围")}
           <Select
             value={String(windowMs)}
             onValueChange={(v) => {
@@ -460,14 +466,14 @@ export default function CaseSignalCharts({
               setHoveredAt(null);
             }}
           >
-            <SelectTrigger aria-label="图表时间范围">
+            <SelectTrigger aria-label={tr("图表时间范围")}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="0">适配采样</SelectItem>
-              <SelectItem value="10000">最近 10 秒</SelectItem>
-              <SelectItem value="30000">最近 30 秒</SelectItem>
-              <SelectItem value="60000">最近 60 秒</SelectItem>
+              <SelectItem value="0">{tr("适配采样")}</SelectItem>
+              <SelectItem value="10000">{tr("最近 10 秒")}</SelectItem>
+              <SelectItem value="30000">{tr("最近 30 秒")}</SelectItem>
+              <SelectItem value="60000">{tr("最近 60 秒")}</SelectItem>
             </SelectContent>
           </Select>
         </label>
@@ -477,18 +483,18 @@ export default function CaseSignalCharts({
           aria-expanded={showPicker}
           onClick={() => setShowPicker(!showPicker)}
         >
-          选择观察信号 · {keys.length} / 8
+          {tr("选择观察信号 ·")} {keys.length} / 8
         </Button>
         <span className="trace-time-label">
-          {`${visibleFrameRows.length} 个采样${views.length > 1 ? ` · ${views.length} 个目标叠加` : ""} · ${windowMs ? "最近" : "适配"} ${number((end - start) / 1000)} 秒`}
+          {`${visibleFrameRows.length}${tr(" 个采样")}${views.length > 1 ? ` · ${views.length}${tr(" 个目标叠加")}` : ""} · ${windowMs ? tr("最近") : tr("适配")} ${number((end - start) / 1000)} ${tr("秒")}`}
         </span>
       </div>
       {showTargetPicker && multiTarget && (
         <div className="trace-target-picker">
           <div className="trace-target-picker-tools">
             <Input
-              aria-label="搜索观察列车或地址"
-              placeholder="搜索车号或地址"
+              aria-label={tr("搜索观察列车或地址")}
+              placeholder={tr("搜索车号或地址")}
               value={targetSearch}
               onChange={(e) => setTargetSearch(e.target.value)}
             />
@@ -499,7 +505,7 @@ export default function CaseSignalCharts({
               disabled={!filteredTargets.length}
               onClick={selectFilteredTargets}
             >
-              全选当前
+              {tr("全选当前")}
             </Button>
             <Button
               type="button"
@@ -508,11 +514,11 @@ export default function CaseSignalCharts({
               disabled={activeTargetIds.length <= 1}
               onClick={() => commitTargets(activeTargetIds.slice(0, 1))}
             >
-              只保留首个
+              {tr("只保留首个")}
             </Button>
             <span>
-              已选 {activeTargetIds.length} / {targets.length}{" "}
-              个，可同时勾选多列车或地址叠加对比。
+              {tr("已选")} {activeTargetIds.length} / {targets.length}{" "}
+              {tr("个，可同时勾选多列车或地址叠加对比。")}
             </span>
           </div>
           {filteredTargets.length ? (
@@ -543,7 +549,7 @@ export default function CaseSignalCharts({
               })}
             </div>
           ) : (
-            <p className="help-text">没有匹配的列车或地址。</p>
+            <p className="help-text">{tr("没有匹配的列车或地址。")}</p>
           )}
         </div>
       )}
@@ -551,19 +557,19 @@ export default function CaseSignalCharts({
         <div className="trace-signal-picker">
           <div>
             <Input
-              aria-label="搜索图表信号"
-              placeholder="搜索信号名称、VID 或字段"
+              aria-label={tr("搜索图表信号")}
+              placeholder={tr("搜索信号名称、VID 或字段")}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
-            <span>可选择未覆盖的默认信号；最多同时展示 8 个。</span>
+            <span>{tr("可选择未覆盖的默认信号；最多同时展示 8 个。")}</span>
           </div>
           <div className="trace-signal-options">
             {matches.slice(0, 30).map((signal) => (
               <label key={signal.key}>
                 <input
                   type="checkbox"
-                  aria-label={`绘制 ${signal.name} ${signal.key}`}
+                  aria-label={`${tr("绘制 ")}${signal.name} ${signal.key}`}
                   checked={keys.includes(signal.key)}
                   disabled={!keys.includes(signal.key) && keys.length >= 8}
                   onChange={(e) => {
@@ -584,31 +590,36 @@ export default function CaseSignalCharts({
           </div>
           {matches.length > 30 && (
             <p className="help-text">
-              匹配 {matches.length.toLocaleString()} 个信号，显示前 30
-              个，请输入名称或 VID 缩小范围。
+              {tr("匹配")} {matches.length.toLocaleString()}{" "}
+              {tr("个信号，显示前 30 个，请输入名称或 VID 缩小范围。")}
             </p>
           )}
         </div>
       )}
       {!selected ? (
         <div className="trace-empty">
-          <strong>先选择一个发送用例</strong>
+          <strong>{tr("先选择一个发送用例")}</strong>
           <p>
-            勾选上方用例，或通过“选择用例”查看它在各目标地址实际发送的信号值。
+            {tr(
+              "勾选上方用例，或通过“选择用例”查看它在各目标地址实际发送的信号值。",
+            )}
           </p>
         </div>
       ) : !available.length ? (
         <div className="trace-empty">
-          <strong>暂无可绘制的数值信号</strong>
+          <strong>{tr("暂无可绘制的数值信号")}</strong>
           <p>
-            信号表加载后可选择数值或布尔信号。字符串、HEX
-            字节及超出安全整数范围的值使用信号值表查看。
+            {tr(
+              "信号表加载后可选择数值或布尔信号。字符串、HEX 字节及超出安全整数范围的值使用信号值表查看。",
+            )}
           </p>
         </div>
       ) : !keys.length ? (
         <div className="trace-empty">
-          <strong>选择需要观察的信号</strong>
-          <button onClick={() => setShowPicker(true)}>选择观察信号</button>
+          <strong>{tr("选择需要观察的信号")}</strong>
+          <button onClick={() => setShowPicker(true)}>
+            {tr("选择观察信号")}
+          </button>
         </div>
       ) : (
         <>
@@ -617,12 +628,20 @@ export default function CaseSignalCharts({
               {views.length
                 ? truncated
                   ? views.length > 1
-                    ? "部分所选目标的较早采样已被缓存淘汰，重新运行后可继续观察。"
-                    : "该地址的较早采样已被缓存淘汰，重新运行后可继续观察。"
+                    ? tr(
+                        "部分所选目标的较早采样已被缓存淘汰，重新运行后可继续观察。",
+                      )
+                    : tr("该地址的较早采样已被缓存淘汰，重新运行后可继续观察。")
                   : views.length > 1
-                    ? "所选目标当前时间范围内没有 TX 采样，请启动或等待实际发送。"
-                    : "该地址当前时间范围内没有 TX 采样，请启动或等待实际发送。"
-                : "此用例尚未执行。启动后会绘制实际值，不使用配置值模拟曲线。"}
+                    ? tr(
+                        "所选目标当前时间范围内没有 TX 采样，请启动或等待实际发送。",
+                      )
+                    : tr(
+                        "该地址当前时间范围内没有 TX 采样，请启动或等待实际发送。",
+                      )
+                : tr(
+                    "此用例尚未执行。启动后会绘制实际值，不使用配置值模拟曲线。",
+                  )}
             </div>
           )}
           <div className="signal-chart-grid">
@@ -648,15 +667,15 @@ export default function CaseSignalCharts({
           {timeline.length > 0 && (
             <div className="trace-inspector">
               <label>
-                查看发送时刻
+                {tr("查看发送时刻")}
                 <input
-                  aria-label="信号图表采样时刻"
+                  aria-label={tr("信号图表采样时刻")}
                   type="range"
                   min="0"
                   max={timeline.length - 1}
                   value={Math.max(0, selectedIndex)}
                   aria-valuetext={
-                    inspected === undefined ? "尚无采样" : time(inspected)
+                    inspected === undefined ? tr("尚无采样") : time(inspected)
                   }
                   onChange={(e) =>
                     setInspectedAt(timeline[Number(e.target.value)])
@@ -668,18 +687,18 @@ export default function CaseSignalCharts({
                 disabled={inspectedAt === null}
                 onClick={() => setInspectedAt(null)}
               >
-                跟随最新
+                {tr("跟随最新")}
               </button>
             </div>
           )}
           <details className="trace-samples">
-            <summary>采样明细 · 最近 30 条</summary>
+            <summary>{tr("采样明细 · 最近 30 条")}</summary>
             <div className="console-table-scroll">
               <table className="console-table">
                 <thead>
                   <tr>
-                    <th>实际发送时间</th>
-                    {multiTarget && <th>列车 / 地址</th>}
+                    <th>{tr("实际发送时间")}</th>
+                    {multiTarget && <th>{tr("列车 / 地址")}</th>}
                     {plotted.map(({ signal }) => (
                       <th key={signal.key}>{signal.name}</th>
                     ))}
@@ -709,10 +728,11 @@ export default function CaseSignalCharts({
         </>
       )}
       <p className="trace-footnote">
-        每个地址每 100 ms 保留最后一帧，最多 600
-        帧；快速变化可能被采样省略。布尔值使用阶梯线，缺失或不可解码的值留空，不延伸到未发送的时间。
-        {truncated && " 部分较早采样已因缓存上限淘汰。"}
-        重启用例会清空该次采样；记录不跨应用重启保存。
+        {tr(
+          "每个地址每 100 ms 保留最后一帧，最多 600 帧；快速变化可能被采样省略。布尔值使用阶梯线，缺失或不可解码的值留空，不延伸到未发送的时间。",
+        )}
+        {truncated && tr(" 部分较早采样已因缓存上限淘汰。")}
+        {tr("重启用例会清空该次采样；记录不跨应用重启保存。")}
       </p>
     </section>
   );
@@ -831,16 +851,16 @@ function SignalPlot({
   const values = allPoints.flatMap((point) =>
     point.value === null ? [] : [point.value],
   );
-  const plotLabel = `${signal.name} ${boolean ? "布尔阶梯图" : "实际值时序图"}`;
+  const plotLabel = `${signal.name} ${boolean ? tr("布尔阶梯图") : tr("实际值时序图")}`;
   const title =
     activeSeries.length > 1
       ? `${plotLabel}；${activeSeries
           .map(
             (item) =>
-              `${item.name} 最近实际值 ${item.latest?.display ?? "尚无数据"}`,
+              `${item.name} ${tr("最近实际值")} ${item.latest?.display ?? tr("尚无数据")}`,
           )
           .join("，")}`
-      : `${plotLabel}；最近实际值 ${single?.latest?.display ?? "尚无数据"}`;
+      : `${plotLabel} · ${tr("最近实际值")} ${single?.latest?.display ?? tr("尚无数据")}`;
   return (
     <figure className={`signal-plot ${boolean ? "boolean-plot" : ""}`}>
       <figcaption>
@@ -855,7 +875,7 @@ function SignalPlot({
         </div>
         {multi ? (
           <div className="trace-latest trace-latest-multi">
-            <small>{`最近实际值 · ${series.length} 个目标`}</small>
+            <small>{`${tr("最近实际值")} · ${series.length}${tr(" 个目标")}`}</small>
             <div className="trace-latest-list">
               {activeSeries.map((item) => (
                 <span key={item.id}>
@@ -868,7 +888,7 @@ function SignalPlot({
           </div>
         ) : (
           <div className="trace-latest">
-            <small>最近实际值</small>
+            <small>{tr("最近实际值")}</small>
             <b>{single?.latest?.display ?? "—"}</b>
           </div>
         )}
@@ -886,7 +906,9 @@ function SignalPlot({
           viewBox={`0 0 ${width} 194`}
           role="img"
           aria-label={
-            multi ? `${plotLabel}，叠加 ${series.length} 个目标` : plotLabel
+            multi
+              ? `${plotLabel}，叠加 ${series.length}${tr(" 个目标")}`
+              : plotLabel
           }
           onPointerMove={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
@@ -997,7 +1019,7 @@ function SignalPlot({
               ),
           )}
           <text className="trace-axis" x={left} y="186">
-            −{number((end - start) / 1000)} 秒
+            −{number((end - start) / 1000)} {tr("秒")}
           </text>
           <text
             className="trace-axis"
@@ -1005,7 +1027,7 @@ function SignalPlot({
             y="186"
             textAnchor="middle"
           >
-            −{number((end - start) / 2000)} 秒
+            −{number((end - start) / 2000)} {tr("秒")}
           </text>
           <text className="trace-axis" x={right} y="186" textAnchor="end">
             {time(end)}
@@ -1018,8 +1040,8 @@ function SignalPlot({
               textAnchor="middle"
             >
               {allPoints.length
-                ? "暂无可绘制数值，请查看采样明细"
-                : "等待实际发送"}
+                ? tr("暂无可绘制数值，请查看采样明细")
+                : tr("等待实际发送")}
             </text>
           )}
         </svg>
@@ -1053,7 +1075,7 @@ function SignalPlot({
                   {single?.point ? time(single.point.timestamp) : "—"}
                 </time>
                 <span>
-                  采样值 <b>{single?.point?.display ?? "—"}</b>
+                  {tr("采样值")} <b>{single?.point?.display ?? "—"}</b>
                 </span>
               </>
             )}
@@ -1074,22 +1096,24 @@ function SignalPlot({
         ) : (
           <span>
             <i className="trace-solid" />
-            采样值 <b>{single?.point?.display ?? "—"}</b>
+            {tr("采样值")} <b>{single?.point?.display ?? "—"}</b>
           </span>
         )}
         <span>
           <i className="trace-dashed" />
-          默认 <b>{signal.defaultValue}</b>
+          {tr("默认")} <b>{signal.defaultValue}</b>
         </span>
         <span>
-          执行配置 <b>{configured}</b>
+          {tr("执行配置")} <b>{configured}</b>
         </span>
       </div>
       <div className="trace-range">
-        <span>{single?.point ? time(single.point.timestamp) : "尚无采样"}</span>
+        <span>
+          {single?.point ? time(single.point.timestamp) : tr("尚无采样")}
+        </span>
         <span>
           {values.length
-            ? `最小 ${number(Math.min(...values))} · 最大 ${number(Math.max(...values))}`
+            ? `${tr("最小")} ${number(Math.min(...values))} · ${tr("最大")} ${number(Math.max(...values))}`
             : "—"}
         </span>
       </div>

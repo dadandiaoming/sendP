@@ -1,3 +1,4 @@
+import { translate as tr } from "./language";
 import { useState, useEffect } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
@@ -66,21 +67,23 @@ export function RecordingControl({
           void change(!options.enabled, !options.enabled && !options.directory)
         }
       >
-        {options.enabled ? "停止记录" : "开始记录"}
+        {options.enabled ? tr("停止记录") : tr("开始记录")}
       </Button>
       {options.directory && (
         <>
-          <span>日志目录 {options.directory}</span>
+          <span>
+            {tr("日志目录")} {options.directory}
+          </span>
           <Button
             variant="outline"
             disabled={busy}
             onClick={() => void change(options.enabled, true)}
           >
-            更改目录
+            {tr("更改目录")}
           </Button>
         </>
       )}
-      <span>每 200 MB 分卷，按本地日期归档为 ZIP。</span>
+      <span>{tr("每 200 MB 分卷，按本地日期归档为 ZIP。")}</span>
       {(error || options.error) && (
         <span role="alert">{error || options.error}</span>
       )}

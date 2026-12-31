@@ -1,3 +1,4 @@
+import { translate as tr } from "./language";
 import { usePointCatalog } from "./usePointCatalog";
 import type { Template } from "./types";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -142,22 +143,25 @@ export default function Pma8tSignalEditor({
         {signals.length || "加载中"}
       </summary>
       <p className="help-text">
-        筛选并勾选需要调试的信号，修改后点击“应用到载荷”。未修改的信号使用模板默认值。
-        勾选与筛选只用于编辑，发送时始终保留完整全量载荷。
+        {tr(
+          "筛选并勾选需要调试的信号，修改后点击“应用到载荷”。未修改的信号使用模板默认值。 勾选与筛选只用于编辑，发送时始终保留完整全量载荷。",
+        )}
       </p>
       <p className="help-text">
-        数值按项目点表的字节序和偏移编码，布尔位以最低位为 bit 0。默认载荷取自
+        {tr(
+          "数值按项目点表的字节序和偏移编码，布尔位以最低位为 bit 0。默认载荷取自",
+        )}
         {template.signalTable
           ? `「${template.signalTable.sourceFile}」/「${template.signalTable.sheet}」`
-          : "内置PMA8T点表"}
-        ，长度 {catalog.table?.source.payloadLength ?? 13904}{" "}
-        字节。校验算法请在报文结构中配置。
+          : tr("内置PMA8T点表")}
+        {tr("，长度")} {catalog.table?.source.payloadLength ?? 13904}{" "}
+        {tr("字节。校验算法请在报文结构中配置。")}
       </p>
       <div className="row">
         <Input
-          aria-label="搜索全量信号"
+          aria-label={tr("搜索全量信号")}
           value={search}
-          placeholder="信号名称、VID、字节偏移或端口"
+          placeholder={tr("信号名称、VID、字节偏移或端口")}
           onChange={(e) => {
             setSearch(e.target.value);
             setPage(0);
@@ -170,11 +174,11 @@ export default function Pma8tSignalEditor({
             setPage(0);
           }}
         >
-          <SelectTrigger aria-label="筛选子系统" className="w-[200px]">
-            {system || "全部子系统"}
+          <SelectTrigger aria-label={tr("筛选子系统")} className="w-[200px]">
+            {system || tr("全部子系统")}
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">全部子系统</SelectItem>
+            <SelectItem value="all">{tr("全部子系统")}</SelectItem>
             {systems.map((system) => (
               <SelectItem key={system} value={system || "all"}>
                 {system}
@@ -193,7 +197,8 @@ export default function Pma8tSignalEditor({
               setPage(0);
             }}
           />
-          仅看已选（{selectedRows.size}）
+          {tr("仅看已选（")}
+          {selectedRows.size}）
         </label>
         <label className="check-label">
           <input
@@ -204,7 +209,8 @@ export default function Pma8tSignalEditor({
               setPage(0);
             }}
           />
-          仅看已修改（{changedRows.size}）
+          {tr("仅看已修改（")}
+          {changedRows.size}）
         </label>
         <Button
           type="button"
@@ -217,7 +223,8 @@ export default function Pma8tSignalEditor({
             )
           }
         >
-          全选筛选结果（{filtered.length}）
+          {tr("全选筛选结果（")}
+          {filtered.length}）
         </Button>
         <Button
           type="button"
@@ -229,7 +236,7 @@ export default function Pma8tSignalEditor({
             setSelectedOnly(false);
           }}
         >
-          清空勾选
+          {tr("清空勾选")}
         </Button>
         <Button
           type="button"
@@ -238,12 +245,14 @@ export default function Pma8tSignalEditor({
           disabled={!changedRows.size}
           onClick={() => setRestoreAll(true)}
         >
-          全部恢复默认值
+          {tr("全部恢复默认值")}
         </Button>
       </div>
       {canDelete && (
         <div className="row pma8t-batch-actions">
-          <span>已选 {selectedRows.size} 个信号，可跨页勾选。</span>
+          <span>
+            {tr("已选")} {selectedRows.size} {tr("个信号，可跨页勾选。")}
+          </span>
           <Button
             type="button"
             variant="outline"
@@ -256,25 +265,30 @@ export default function Pma8tSignalEditor({
               setConfirmDelete(true);
             }}
           >
-            {deleting ? "删除并保存中…" : `批量删除（${selectedRows.size}）`}
+            {deleting
+              ? tr("删除并保存中…")
+              : `批量删除（${selectedRows.size}）`}
           </Button>
-          {locked && <small>请先停止当前项目任务并关闭连接。</small>}
+          {locked && <small>{tr("请先停止当前项目任务并关闭连接。")}</small>}
         </div>
       )}
       {confirmDelete && (
         <div
           className="pma8t-restore pma8t-delete-confirm"
           role="group"
-          aria-label="确认批量删除信号"
+          aria-label={tr("确认批量删除信号")}
         >
           <p>
-            删除当前项目已选的 {selectedRows.size}{" "}
-            个信号条目，并清理用例中的对应覆盖值和生成规则。载荷长度、默认字节及剩余信号偏移保持不变；可重新导入
-            Excel 恢复条目。
+            {tr("删除当前项目已选的")} {selectedRows.size}{" "}
+            {tr(
+              "个信号条目，并清理用例中的对应覆盖值和生成规则。载荷长度、默认字节及剩余信号偏移保持不变；可重新导入 Excel 恢复条目。",
+            )}
           </p>
           {selectedRows.size === signals.length && (
             <p>
-              全部删除后将清除点表绑定，保留原始报文载荷，可重新导入其他 Excel。
+              {tr(
+                "全部删除后将清除点表绑定，保留原始报文载荷，可重新导入其他 Excel。",
+              )}
             </p>
           )}
           <Button
@@ -285,7 +299,7 @@ export default function Pma8tSignalEditor({
             disabled={deleting || locked}
             onClick={() => void deleteSelected()}
           >
-            确认删除 {selectedRows.size} 个信号
+            {tr("确认删除")} {selectedRows.size} {tr("个信号")}
           </Button>
           <Button
             type="button"
@@ -294,13 +308,19 @@ export default function Pma8tSignalEditor({
             disabled={deleting}
             onClick={() => setConfirmDelete(false)}
           >
-            取消删除
+            {tr("取消删除")}
           </Button>
         </div>
       )}
       {restoreAll && (
-        <div className="pma8t-restore" role="group" aria-label="确认恢复默认值">
-          <span>将当前载荷恢复为初始模板默认值，覆盖本模板所有信号修改。</span>
+        <div
+          className="pma8t-restore"
+          role="group"
+          aria-label={tr("确认恢复默认值")}
+        >
+          <span>
+            {tr("将当前载荷恢复为初始模板默认值，覆盖本模板所有信号修改。")}
+          </span>
           <Button
             type="button"
             size="sm"
@@ -311,7 +331,7 @@ export default function Pma8tSignalEditor({
               setError("");
             }}
           >
-            确认恢复
+            {tr("确认恢复")}
           </Button>
           <Button
             type="button"
@@ -319,7 +339,7 @@ export default function Pma8tSignalEditor({
             size="sm"
             onClick={() => setRestoreAll(false)}
           >
-            取消
+            {tr("取消")}
           </Button>
         </div>
       )}
@@ -336,7 +356,7 @@ export default function Pma8tSignalEditor({
                 <input
                   ref={pageCheckbox}
                   type="checkbox"
-                  aria-label="选择本页全部信号"
+                  aria-label={tr("选择本页全部信号")}
                   disabled={!pageSignals.length || deleting}
                   checked={
                     !!pageSignals.length &&
@@ -355,13 +375,13 @@ export default function Pma8tSignalEditor({
                   }}
                 />
               </th>
-              <th>信号 / VID</th>
-              <th>偏移 / 位</th>
-              <th>类型</th>
-              <th>默认值</th>
-              <th>发送值</th>
-              <th>状态</th>
-              <th>操作</th>
+              <th>{tr("信号 / VID")}</th>
+              <th>{tr("偏移 / 位")}</th>
+              <th>{tr("类型")}</th>
+              <th>{tr("默认值")}</th>
+              <th>{tr("发送值")}</th>
+              <th>{tr("状态")}</th>
+              <th>{tr("操作")}</th>
             </tr>
           </thead>
           <tbody>
@@ -390,7 +410,7 @@ export default function Pma8tSignalEditor({
                 <td>
                   <strong>{signal.description || signal.name}</strong>
                   <small title={signal.name}>
-                    {signal.id} · {signal.system} · 车厢 {signal.car}
+                    {signal.id} · {signal.system} {tr("· 车厢")} {signal.car}
                   </small>
                 </td>
                 <td>
@@ -400,7 +420,9 @@ export default function Pma8tSignalEditor({
                 <td>{signal.kind}</td>
                 <td>{defaultSignalValue(signal, defaults)}</td>
                 <td>{read(signal)}</td>
-                <td>{changedRows.has(signal.row) ? "已修改" : "默认"}</td>
+                <td>
+                  {changedRows.has(signal.row) ? tr("已修改") : tr("默认")}
+                </td>
                 <td>
                   <Button
                     variant="outline"
@@ -415,7 +437,7 @@ export default function Pma8tSignalEditor({
                       setError("");
                     }}
                   >
-                    修改
+                    {tr("修改")}
                   </Button>
                   <Button
                     type="button"
@@ -438,7 +460,7 @@ export default function Pma8tSignalEditor({
                       }
                     }}
                   >
-                    恢复默认
+                    {tr("恢复默认")}
                   </Button>
                 </td>
               </tr>
@@ -448,7 +470,8 @@ export default function Pma8tSignalEditor({
       </div>
       <div className="row pma8t-pagination">
         <span>
-          共 {filtered.length} 条 · {currentPage + 1} / {lastPage + 1} 页
+          {tr("共")} {filtered.length} {tr("条 ·")} {currentPage + 1} /{" "}
+          {lastPage + 1} {tr("页")}
         </span>
         <Button
           variant="outline"
@@ -456,7 +479,7 @@ export default function Pma8tSignalEditor({
           disabled={!currentPage}
           onClick={() => setPage(currentPage - 1)}
         >
-          上一页
+          {tr("上一页")}
         </Button>
         <Button
           variant="outline"
@@ -464,7 +487,7 @@ export default function Pma8tSignalEditor({
           disabled={currentPage >= lastPage}
           onClick={() => setPage(currentPage + 1)}
         >
-          下一页
+          {tr("下一页")}
         </Button>
       </div>
       {!editing && error && (
@@ -488,8 +511,8 @@ export default function Pma8tSignalEditor({
           }}
         >
           <label>
-            {editing.description || editing.name} · 默认值{" "}
-            {defaultSignalValue(editing, defaults)} · 发送值
+            {editing.description || editing.name} {tr("· 默认值")}{" "}
+            {defaultSignalValue(editing, defaults)} {tr("· 发送值")}
             <Input
               autoFocus
               value={draft}
@@ -498,13 +521,13 @@ export default function Pma8tSignalEditor({
           </label>
           {editing.note && <p className="help-text">{editing.note}</p>}
           <div className="row">
-            <Button type="submit">应用到载荷</Button>
+            <Button type="submit">{tr("应用到载荷")}</Button>
             <Button
               type="button"
               variant="outline"
               onClick={() => setEditing(null)}
             >
-              取消
+              {tr("取消")}
             </Button>
           </div>
           {error && (

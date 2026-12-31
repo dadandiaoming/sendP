@@ -1,3 +1,4 @@
+import { changeLanguage, useLanguage, translate as tr } from "./language";
 import { Moon, Sun } from "lucide-react";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { resolvedTheme, useTheme } from "./theme";
@@ -22,10 +23,21 @@ export default function ThemeControl() {
   useEffect(() => {
     pending.current = null;
   }, [dark]);
-  const action = dark ? "切换到白天模式" : "切换到暗黑模式";
+  const language = useLanguage();
+  const action = dark ? tr("切换到白天模式") : tr("切换到暗黑模式");
   const Icon = dark ? Moon : Sun;
   return (
     <div className="theme-control">
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        lang={language === "en" ? "zh-CN" : "en"}
+        title={language === "en" ? "切换到中文" : "Switch to English"}
+        onClick={() => changeLanguage(language === "en" ? "zh-CN" : "en")}
+      >
+        {language === "en" ? "中文" : "English"}
+      </Button>
       <Button
         type="button"
         variant="ghost"

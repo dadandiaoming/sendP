@@ -1,3 +1,4 @@
+import { translate as tr } from "./language";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { FileArchive, FileSpreadsheet, Search, Upload } from "lucide-react";
@@ -79,7 +80,7 @@ function CaptureDetails({ frame }: { frame?: NifiSource["frames"][number] }) {
   if (!capture) return null;
   return (
     <small className="nifi-capture-details">
-      {capture.transport} · 抓包 #
+      {capture.transport} {tr("· 抓包 #")}
       {capture.packetNumbers.slice(0, 8).join(", #")}
       {capture.packetNumbers.length > 8
         ? ` 等 ${capture.packetNumbers.length} 个包`
@@ -87,8 +88,9 @@ function CaptureDetails({ frame }: { frame?: NifiSource["frames"][number] }) {
       <br />
       {capture.endpoint}
       <br />
-      抓包时间（UTC）{capture.capturedAt}
-      {capture.encoding === "base64" ? " · Base64 解码" : ""}
+      {tr("抓包时间（UTC）")}
+      {capture.capturedAt}
+      {capture.encoding === "base64" ? tr(" · Base64 解码") : ""}
     </small>
   );
 }
@@ -545,8 +547,9 @@ export default function NifiDecoder({
   return (
     <div className="nifi-decoder">
       <p className="help-text">
-        按当前项目全量表批量查询 VID。支持 ZIP 内多文件、多包、PCAP/PCAPNG
-        抓包和单个原始文件；查询结果保留完整文件路径。原始数据仅在本地解析。
+        {tr(
+          "按当前项目全量表批量查询 VID。支持 ZIP 内多文件、多包、PCAP/PCAPNG 抓包和单个原始文件；查询结果保留完整文件路径。原始数据仅在本地解析。",
+        )}
       </p>
       <section
         className="panel nifi-section"
@@ -555,7 +558,7 @@ export default function NifiDecoder({
         <div className="panel-heading">
           <div>
             <FileSpreadsheet size={18} />
-            <h2 id="nifi-catalog-title">项目解析全量表</h2>
+            <h2 id="nifi-catalog-title">{tr("项目解析全量表")}</h2>
           </div>
           <Button
             variant="outline"
@@ -563,7 +566,7 @@ export default function NifiDecoder({
             onClick={() => excelInput.current?.click()}
           >
             <Upload size={16} />
-            导入全量表
+            {tr("导入全量表")}
           </Button>
         </div>
         <input
@@ -579,28 +582,29 @@ export default function NifiDecoder({
         />
         <p>
           {loading
-            ? "正在加载项目解析表…"
+            ? tr("正在加载项目解析表…")
             : catalog
               ? `${catalog.name} · ${catalog.sheet} · ${catalog.signals.length} 个信号`
               : activeSignals.length
                 ? `使用当前项目点表 · ${activeSignals.length} 个信号`
-                : "尚未导入全量表。请导入包含所有包 ID 的信号定义。"}
+                : tr("尚未导入全量表。请导入包含所有包 ID 的信号定义。")}
         </p>
         <p className="help-text">
-          解析表按项目保存在本机，可独立于发送点表导入。必须包含包
-          ID；旧点表缺少包 ID 时需要重新导入。相同偏移可属于不同分包。
+          {tr(
+            "解析表按项目保存在本机，可独立于发送点表导入。必须包含包 ID；旧点表缺少包 ID 时需要重新导入。相同偏移可属于不同分包。",
+          )}
         </p>
         {sheets.length > 0 && (
           <div className="nifi-import-config">
             <div className="nifi-grid">
               <Choice
-                label="工作表"
+                label={tr("工作表")}
                 value={sheet}
                 onChange={(v) => mapHeader(v, 1)}
                 options={sheets.map((s) => ({ value: s.name, label: s.name }))}
               />
               <label>
-                表头行（前 30 行）
+                {tr("表头行（前 30 行）")}
                 <Input
                   type="number"
                   min={1}
@@ -610,26 +614,26 @@ export default function NifiDecoder({
                 />
               </label>
               <Choice
-                label="全量表偏移规则"
+                label={tr("全量表偏移规则")}
                 value={relative}
                 onChange={setRelative}
                 options={[
-                  { value: "absolute", label: "整包绝对偏移（从 0 起）" },
-                  { value: "relative", label: "载荷相对偏移（加 35）" },
+                  { value: "absolute", label: tr("整包绝对偏移（从 0 起）") },
+                  { value: "relative", label: tr("载荷相对偏移（加 35）") },
                 ]}
               />
               <Choice
-                label="信号字节序"
+                label={tr("信号字节序")}
                 value={endian}
                 onChange={setEndian}
                 options={[
-                  { value: "be", label: "大端 BE" },
-                  { value: "le", label: "小端 LE" },
+                  { value: "be", label: tr("大端 BE") },
+                  { value: "le", label: tr("小端 LE") },
                 ]}
               />
             </div>
             <details>
-              <summary>列映射（已自动识别，可调整）</summary>
+              <summary>{tr("列映射（已自动识别，可调整）")}</summary>
               <div className="nifi-grid">
                 {(Object.keys(columnLabels) as ColumnKey[])
                   .filter((k) => k !== "default")
@@ -651,7 +655,7 @@ export default function NifiDecoder({
                         })
                       }
                       options={[
-                        { value: "none", label: "不使用" },
+                        { value: "none", label: tr("不使用") },
                         ...Array.from(
                           {
                             length:
@@ -674,7 +678,7 @@ export default function NifiDecoder({
               }
               onClick={() => void importCatalog()}
             >
-              保存为本项目解析表
+              {tr("保存为本项目解析表")}
             </Button>
           </div>
         )}
@@ -686,7 +690,7 @@ export default function NifiDecoder({
         <div className="panel-heading">
           <div>
             <FileArchive size={18} />
-            <h2 id="nifi-files-title">原始报文文件</h2>
+            <h2 id="nifi-files-title">{tr("原始报文文件")}</h2>
           </div>
           <Button
             variant="outline"
@@ -694,7 +698,7 @@ export default function NifiDecoder({
             onClick={() => packetInput.current?.click()}
           >
             <Upload size={16} />
-            导入文件 / PCAP / ZIP
+            {tr("导入文件 / PCAP / ZIP")}
           </Button>
         </div>
         <input
@@ -710,67 +714,68 @@ export default function NifiDecoder({
         />
         <div className="nifi-grid">
           <Choice
-            label="导入格式（下次导入生效）"
+            label={tr("导入格式（下次导入生效）")}
             value={format}
             onChange={setFormat}
             options={[
               {
                 value: "auto",
-                label: "自动识别：二进制 / HEX / Base64 / PCAP",
+                label: tr("自动识别：二进制 / HEX / Base64 / PCAP"),
               },
-              { value: "binary", label: "原始二进制" },
-              { value: "hex", label: "HEX 文本" },
-              { value: "base64", label: "Base64 单行或多行" },
-              { value: "pcap", label: "PCAP / PCAPNG 抓包" },
+              { value: "binary", label: tr("原始二进制") },
+              { value: "hex", label: tr("HEX 文本") },
+              { value: "base64", label: tr("Base64 单行或多行") },
+              { value: "pcap", label: tr("PCAP / PCAPNG 抓包") },
             ]}
           />
         </div>
         <p>
           {sources.length
             ? `${importName} · ${sources.length} 个文件 · ${sources.reduce((n, s) => n + s.frames.length, 0)} 个包`
-            : "选择 PCAP、PCAPNG、ZIP 或多个原始文件；支持 TCP 重组、UDP 及 Base64 载荷。"}
+            : tr(
+                "选择 PCAP、PCAPNG、ZIP 或多个原始文件；支持 TCP 重组、UDP 及 Base64 载荷。",
+              )}
         </p>
         <p className="help-text">
-          协议：AA AB AC / BA BB BC；35 字节头，帧序列号位于偏移 23（全量表包 ID
-          = 帧序列号 + 1），总包数位于偏移 24，载荷长度位于
-          33–34（BE）。时间取自 25–32，毫秒为高字节 × 100 +
-          低字节；时区未指定，CRC 暂不校验。ZIP ≤ 64 MiB，解压总量 ≤ 64
-          MiB，最多 1000 个文件。抓包单文件 ≤ 64 MiB，原始文件 ≤ 16 MiB。
+          {tr(
+            "协议：AA AB AC / BA BB BC；35 字节头，帧序列号位于偏移 23（全量表包 ID = 帧序列号 + 1），总包数位于偏移 24，载荷长度位于 33–34（BE）。时间取自 25–32，毫秒为高字节 × 100 + 低字节；时区未指定，CRC 暂不校验。ZIP ≤ 64 MiB，解压总量 ≤ 64 MiB，最多 1000 个文件。抓包单文件 ≤ 64 MiB，原始文件 ≤ 16 MiB。",
+          )}
         </p>
         {packetCount > 0 && (
-          <div className="nifi-packet-overview" aria-label="导入报文信息">
+          <div className="nifi-packet-overview" aria-label={tr("导入报文信息")}>
             <h3>
-              已识别的报文 ·{" "}
+              {tr("已识别的报文 ·")}{" "}
               {filteredPacketCount === packetCount
                 ? `${packetCount} 个包`
                 : `${filteredPacketCount} / ${packetCount} 个包`}
             </h3>
             <p className="help-text">
-              导入后自动读取车号、帧序列号（对应包
-              ID）和报文时间，可先按帧序列号筛选预览，或直接填写下方查询条件。
+              {tr(
+                "导入后自动读取车号、帧序列号（对应包 ID）和报文时间，可先按帧序列号筛选预览，或直接填写下方查询条件。",
+              )}
             </p>
             <div className="nifi-grid">
               <Choice
-                label="报文帧序列号筛选"
+                label={tr("报文帧序列号筛选")}
                 value={packetSerialFilter}
                 onChange={(v) => {
                   setPacketSerialFilter(v);
                   setPacketPage(0);
                 }}
                 options={[
-                  { value: "all", label: "全部帧序列号" },
+                  { value: "all", label: tr("全部帧序列号") },
                   ...packetSerialOptions,
                 ]}
               />
               <Choice
-                label="报文车号筛选"
+                label={tr("报文车号筛选")}
                 value={packetTrainFilter}
                 onChange={(v) => {
                   setPacketTrainFilter(v);
                   setPacketPage(0);
                 }}
                 options={[
-                  { value: "all", label: "全部车号" },
+                  { value: "all", label: tr("全部车号") },
                   ...packetTrainOptions,
                 ]}
               />
@@ -779,11 +784,11 @@ export default function NifiDecoder({
               <table className="nifi-table nifi-packet-table">
                 <thead>
                   <tr>
-                    <th>NiFi 文件</th>
-                    <th>车号</th>
-                    <th>帧序列号 / 包 ID</th>
-                    <th>报文时间</th>
-                    <th>文件内包序号</th>
+                    <th>{tr("NiFi 文件")}</th>
+                    <th>{tr("车号")}</th>
+                    <th>{tr("帧序列号 / 包 ID")}</th>
+                    <th>{tr("报文时间")}</th>
+                    <th>{tr("文件内包序号")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -798,25 +803,27 @@ export default function NifiDecoder({
                           <strong>{frame.train || "未识别车号"}</strong>
                         </td>
                         <td className="nifi-numeric">
-                          帧序列号 {frame.frameSerialId} · 包 ID{" "}
+                          {tr("帧序列号")} {frame.frameSerialId} {tr("· 包 ID")}{" "}
                           {frame.packageId}
                           <small>
                             {frame.totalPackages > 0
                               ? `共 ${frame.totalPackages} 包`
-                              : "总包数 0"}
+                              : tr("总包数 0")}
                           </small>
                         </td>
                         <td className="nifi-time">
                           {frame.timestamp}
                           {frame.timeError && <small>{frame.timeError}</small>}
                         </td>
-                        <td className="nifi-numeric">第 {frameIndex + 1} 包</td>
+                        <td className="nifi-numeric">
+                          {tr("第")} {frameIndex + 1} {tr("包")}
+                        </td>
                       </tr>
                     ),
                   )}
                   {!packetRows.length && (
                     <tr>
-                      <td colSpan={5}>当前筛选下没有报文。</td>
+                      <td colSpan={5}>{tr("当前筛选下没有报文。")}</td>
                     </tr>
                   )}
                 </tbody>
@@ -829,17 +836,18 @@ export default function NifiDecoder({
                   disabled={packetPage === 0}
                   onClick={() => setPacketPage((page) => page - 1)}
                 >
-                  上一页报文
+                  {tr("上一页报文")}
                 </Button>
                 <span>
-                  第 {packetPage + 1} / {Math.ceil(filteredPacketCount / 50)} 页
+                  {tr("第")} {packetPage + 1} /{" "}
+                  {Math.ceil(filteredPacketCount / 50)} {tr("页")}
                 </span>
                 <Button
                   variant="outline"
                   disabled={(packetPage + 1) * 50 >= filteredPacketCount}
                   onClick={() => setPacketPage((page) => page + 1)}
                 >
-                  下一页报文
+                  {tr("下一页报文")}
                 </Button>
               </div>
             )}
@@ -847,7 +855,7 @@ export default function NifiDecoder({
         )}
         {sources.some((s) => s.warnings?.length) && (
           <details className="nifi-capture-warnings">
-            <summary>抓包解析提示（缺段、截断或不支持的数据）</summary>
+            <summary>{tr("抓包解析提示（缺段、截断或不支持的数据）")}</summary>
             {sources
               .filter((s) => s.warnings?.length)
               .map((source, i) => (
@@ -865,7 +873,8 @@ export default function NifiDecoder({
         {sources.some((s) => s.error) && (
           <details className="nifi-file-errors">
             <summary>
-              查看 {sources.filter((s) => s.error).length} 个失败文件
+              {tr("查看")} {sources.filter((s) => s.error).length}{" "}
+              {tr("个失败文件")}
             </summary>
             <ul>
               {sources
@@ -886,17 +895,17 @@ export default function NifiDecoder({
         <div className="panel-heading">
           <div>
             <Search size={18} />
-            <h2 id="nifi-query-title">批量查询 VID</h2>
+            <h2 id="nifi-query-title">{tr("批量查询 VID")}</h2>
           </div>
         </div>
         <div className="nifi-grid">
           <label>
-            车号 *
+            {tr("车号 *")}
             <Input
-              aria-label="查询车号"
+              aria-label={tr("查询车号")}
               inputMode="numeric"
               maxLength={4}
-              placeholder="例如 15 或 0015"
+              placeholder={tr("例如 15 或 0015")}
               disabled={busy}
               value={train}
               onChange={(e) => {
@@ -906,10 +915,10 @@ export default function NifiDecoder({
             />
           </label>
           <label>
-            帧序列号（可选）
+            {tr("帧序列号（可选）")}
             <Input
-              aria-label="查询帧序列号"
-              placeholder="留空查询全部帧；例如 0 或 0, 1"
+              aria-label={tr("查询帧序列号")}
+              placeholder={tr("留空查询全部帧；例如 0 或 0, 1")}
               disabled={busy}
               value={frameSerialQuery}
               onChange={(e) => {
@@ -920,17 +929,19 @@ export default function NifiDecoder({
             <small className="help-text">
               {serialPreview?.length
                 ? `将筛选报文偏移 23 帧序列号 ${serialPreview.join("、")}（对应全量表包 ID ${serialPreview.map((n) => n + 1).join("、")}）。`
-                : "匹配报文偏移 23（0–255），多个用逗号或空格分隔；全量表包 ID = 帧序列号 + 1（如 0 对应包 ID 1）。"}
+                : tr(
+                    "匹配报文偏移 23（0–255），多个用逗号或空格分隔；全量表包 ID = 帧序列号 + 1（如 0 对应包 ID 1）。",
+                  )}
             </small>
           </label>
         </div>
         <label>
-          VID 列表
+          {tr("VID 列表")}
           <Textarea
-            aria-label="批量查询 VID"
+            aria-label={tr("批量查询 VID")}
             rows={4}
             disabled={busy}
-            placeholder="粘贴多个 VID，用换行、空格、逗号或分号分隔"
+            placeholder={tr("粘贴多个 VID，用换行、空格、逗号或分号分隔")}
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -941,15 +952,16 @@ export default function NifiDecoder({
         <div className="nifi-toolbar">
           <Button disabled={busy || loading} onClick={() => void search()}>
             <Search size={16} />
-            {busy ? "处理中…" : "批量解析全部文件"}
+            {busy ? tr("处理中…") : tr("批量解析全部文件")}
           </Button>
           {results.length > 0 && (
             <Button variant="outline" onClick={() => setResultsOpen(true)}>
-              查看本次结果（{results.length}）
+              {tr("查看本次结果（")}
+              {results.length}）
             </Button>
           )}
           <span className="help-text">
-            每次最多 1000 个 VID；重复输入自动去重。
+            {tr("每次最多 1000 个 VID；重复输入自动去重。")}
           </span>
         </div>
       </section>
@@ -962,7 +974,7 @@ export default function NifiDecoder({
               size="sm"
               onClick={() => taskController.current?.abort()}
             >
-              取消任务
+              {tr("取消任务")}
             </Button>
           )}
         </p>
@@ -982,15 +994,18 @@ export default function NifiDecoder({
           <Dialog open={resultsOpen} onOpenChange={setResultsOpen}>
             <DialogContent className="nifi-detail-dialog">
               <DialogHeader className="nifi-detail-header">
-                <DialogTitle>批量解析结果</DialogTitle>
+                <DialogTitle>{tr("批量解析结果")}</DialogTitle>
                 <DialogDescription>
-                  {hitCount} 条命中 · {absentCount} 条信号不在对应包里面 · 共{" "}
-                  {results.length} 条
+                  {hitCount} {tr("条命中 ·")} {absentCount}{" "}
+                  {tr("条信号不在对应包里面 · 共")} {results.length} {tr("条")}
                 </DialogDescription>
               </DialogHeader>
               <div className="nifi-section nifi-detail-body">
                 <details>
-                  <summary>逐 VID 汇总（{vids.length} 个信号）</summary>
+                  <summary>
+                    {tr("逐 VID 汇总（")}
+                    {vids.length} {tr("个信号）")}
+                  </summary>
                   <ul className="nifi-summary">
                     {summary.map((s) => (
                       <li key={s.vid}>
@@ -998,7 +1013,7 @@ export default function NifiDecoder({
                         <span>
                           {s.count
                             ? `在 ${s.files?.size} 个文件中找到 ${s.count} 条记录`
-                            : "未找到可解析值，请查看逐包状态和失败文件"}
+                            : tr("未找到可解析值，请查看逐包状态和失败文件")}
                         </span>
                       </li>
                     ))}
@@ -1006,27 +1021,27 @@ export default function NifiDecoder({
                 </details>
                 <div className="nifi-grid">
                   <Choice
-                    label="结果筛选"
+                    label={tr("结果筛选")}
                     value={filter}
                     onChange={(v) => {
                       setFilter(v);
                       setResultPage(0);
                     }}
                     options={[
-                      { value: "all", label: "全部结果（含不在包内）" },
-                      { value: "hits", label: "仅显示找到的值" },
-                      { value: "other", label: "仅显示未命中 / 异常" },
+                      { value: "all", label: tr("全部结果（含不在包内）") },
+                      { value: "hits", label: tr("仅显示找到的值") },
+                      { value: "other", label: tr("仅显示未命中 / 异常") },
                     ]}
                   />
                   <Choice
-                    label="结果帧序列号筛选"
+                    label={tr("结果帧序列号筛选")}
                     value={serialFilter}
                     onChange={(v) => {
                       setSerialFilter(v);
                       setResultPage(0);
                     }}
                     options={[
-                      { value: "all", label: "全部帧序列号" },
+                      { value: "all", label: tr("全部帧序列号") },
                       ...resultSerialIds.map((id) => ({
                         value: String(id),
                         label: `帧序列号 ${id}（包 ID ${id + 1}）`,
@@ -1034,14 +1049,14 @@ export default function NifiDecoder({
                     ]}
                   />
                   <Choice
-                    label="来源文件"
+                    label={tr("来源文件")}
                     value={fileFilter}
                     onChange={(v) => {
                       setFileFilter(v);
                       setResultPage(0);
                     }}
                     options={[
-                      { value: "all", label: "全部文件" },
+                      { value: "all", label: tr("全部文件") },
                       ...sources.map((s, i) => ({
                         value: String(i),
                         label: s.name,
@@ -1056,8 +1071,8 @@ export default function NifiDecoder({
                     onClick={exportResults}
                   >
                     <FileSpreadsheet size={16} />
-                    {exporting ? "正在导出…" : "导出 Excel"}（{visible.length}{" "}
-                    条）
+                    {exporting ? tr("正在导出…") : tr("导出 Excel")}（
+                    {visible.length} {tr("条）")}
                   </Button>
                   <span role="status">{exportStatus}</span>
                 </div>
@@ -1065,13 +1080,13 @@ export default function NifiDecoder({
                   <table className="nifi-table nifi-result-table">
                     <thead>
                       <tr>
-                        <th>VID / 信号</th>
-                        <th>NiFi 文件 / 包</th>
-                        <th>车号</th>
-                        <th>报文时间</th>
-                        <th>解析值</th>
-                        <th>十六进制位置</th>
-                        <th>状态</th>
+                        <th>{tr("VID / 信号")}</th>
+                        <th>{tr("NiFi 文件 / 包")}</th>
+                        <th>{tr("车号")}</th>
+                        <th>{tr("报文时间")}</th>
+                        <th>{tr("解析值")}</th>
+                        <th>{tr("十六进制位置")}</th>
+                        <th>{tr("状态")}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1099,8 +1114,9 @@ export default function NifiDecoder({
                                 }
                               />
                               <small>
-                                文件内第 {r.frameIndex + 1} 包 · 帧序列号{" "}
-                                {r.frameSerialId}（包 ID {r.packageId}）
+                                {tr("文件内第")} {r.frameIndex + 1}{" "}
+                                {tr("包 · 帧序列号")} {r.frameSerialId}
+                                {tr("（包 ID")} {r.packageId}）
                               </small>
                             </td>
                             <td>{r.train}</td>
@@ -1137,7 +1153,7 @@ export default function NifiDecoder({
                         ))}
                       {!visible.length && (
                         <tr>
-                          <td colSpan={7}>当前筛选下没有结果。</td>
+                          <td colSpan={7}>{tr("当前筛选下没有结果。")}</td>
                         </tr>
                       )}
                     </tbody>
@@ -1149,19 +1165,19 @@ export default function NifiDecoder({
                     disabled={resultPage === 0}
                     onClick={() => setResultPage((p) => p - 1)}
                   >
-                    上一页
+                    {tr("上一页")}
                   </Button>
                   <span>
-                    第 {resultPage + 1} /{" "}
-                    {Math.max(1, Math.ceil(visible.length / pageSize))} 页 ·{" "}
-                    {visible.length} 条
+                    {tr("第")} {resultPage + 1} /{" "}
+                    {Math.max(1, Math.ceil(visible.length / pageSize))}{" "}
+                    {tr("页 ·")} {visible.length} {tr("条")}
                   </span>
                   <Button
                     variant="outline"
                     disabled={(resultPage + 1) * pageSize >= visible.length}
                     onClick={() => setResultPage((p) => p + 1)}
                   >
-                    下一页
+                    {tr("下一页")}
                   </Button>
                 </div>
               </div>
@@ -1171,10 +1187,12 @@ export default function NifiDecoder({
             <Dialog open={detailOpen} onOpenChange={setDetailOpen}>
               <DialogContent className="nifi-detail-dialog">
                 <DialogHeader className="nifi-detail-header">
-                  <DialogTitle>解析详情 · {selected.vid}</DialogTitle>
+                  <DialogTitle>
+                    {tr("解析详情 ·")} {selected.vid}
+                  </DialogTitle>
                   <DialogDescription>
-                    原始十六进制 · {frame.bytes.length} B ·
-                    黄色高亮为目标信号位置
+                    {tr("原始十六进制 ·")} {frame.bytes.length}{" "}
+                    {tr("B · 黄色高亮为目标信号位置")}
                   </DialogDescription>
                   <Button
                     className="w-fit"
@@ -1185,45 +1203,52 @@ export default function NifiDecoder({
                       setResultsOpen(true);
                     }}
                   >
-                    查看全部 {results.length} 条结果
+                    {tr("查看全部")} {results.length} {tr("条结果")}
                   </Button>
                 </DialogHeader>
                 <div className="nifi-detail-body">
                   {absentCount > 0 && (
                     <p className="nifi-detail-notice" role="status">
-                      本次查询有 {absentCount}{" "}
-                      条信号不在对应包里面，请在结果列表查看各项提示。
+                      {tr("本次查询有")} {absentCount}{" "}
+                      {tr("条信号不在对应包里面，请在结果列表查看各项提示。")}
                     </p>
                   )}
                   <p className="nifi-file-name">
-                    {selected.fileName} · 第 {selected.frameIndex + 1} 包 ·
-                    帧序列号 {frame.frameSerialId}（包 ID {frame.packageId}） ·{" "}
-                    {frame.timestamp} · 车号 {frame.train} · 项目{" "}
+                    {selected.fileName} {tr("· 第")} {selected.frameIndex + 1}{" "}
+                    {tr("包 · 帧序列号")} {frame.frameSerialId}
+                    {tr("（包 ID")} {frame.packageId}） · {frame.timestamp}{" "}
+                    {tr("· 车号")} {frame.train} {tr("· 项目")}{" "}
                     {frame.projectCode}
                   </p>
                   <CaptureDetails frame={frame} />
                   <p>
-                    解析值 <strong>{selected.value}</strong> · 整包偏移{" "}
-                    {selected.offset}（0x
+                    {tr("解析值")} <strong>{selected.value}</strong>{" "}
+                    {tr("· 整包偏移")} {selected.offset}（0x
                     {selected.offset!.toString(16).toUpperCase()}）
                     {!frame.capture && (
-                      <> · 文件字节偏移 {frame.fileOffset + selected.offset!}</>
+                      <>
+                        {" "}
+                        {tr("· 文件字节偏移")}{" "}
+                        {frame.fileOffset + selected.offset!}
+                      </>
                     )}{" "}
                     · {selected.signal?.kind} ·{" "}
-                    {selected.signal?.endian === "le" ? "小端 LE" : "大端 BE"}
+                    {selected.signal?.endian === "le"
+                      ? tr("小端 LE")
+                      : tr("大端 BE")}
                   </p>
                   <p className="nifi-readout">
-                    <strong>解析依据</strong>{" "}
+                    <strong>{tr("解析依据")}</strong>{" "}
                     {selected.signal?.kind === "BOOLEAN1"
                       ? `偏移 ${selected.offset} 处的原始字节为 0x${selected.hex}，取 bit ${selected.signal.bit} 得到 ${selected.value}。`
-                      : `从偏移 ${selected.offset} 起读取 ${selected.width} 字节（${selected.hex}），按全量表的 ${selected.signal?.kind} 类型和${selected.signal?.endian === "le" ? "小端" : "大端"}字节序解析，得到 ${selected.value}。`}
+                      : `从偏移 ${selected.offset} 起读取 ${selected.width} 字节（${selected.hex}），按全量表的 ${selected.signal?.kind} 类型和${selected.signal?.endian === "le" ? tr("小端") : tr("大端")}字节序解析，得到 ${selected.value}。`}
                   </p>
                   {frame.capture && (
                     <div className="nifi-capture-locations">
                       <p>
                         {frame.capture.encoding === "base64"
-                          ? "目标值对应的 Base64 编码范围（包含完整编码组）"
-                          : "目标值在 PCAP 文件中的原始字节位置"}
+                          ? tr("目标值对应的 Base64 编码范围（包含完整编码组）")
+                          : tr("目标值在 PCAP 文件中的原始字节位置")}
                         ：
                       </p>
                       <ul>
@@ -1233,10 +1258,11 @@ export default function NifiDecoder({
                           selected.width!,
                         ).map((range, i) => (
                           <li key={i}>
-                            抓包 #{range.packetNumber} · 文件偏移{" "}
+                            {tr("抓包 #")}
+                            {range.packetNumber} {tr("· 文件偏移")}{" "}
                             {range.fileOffset}
                             （0x{range.fileOffset.toString(16).toUpperCase()}）
-                            · {range.length} 字节
+                            · {range.length} {tr("字节")}
                           </li>
                         ))}
                       </ul>
@@ -1244,7 +1270,10 @@ export default function NifiDecoder({
                   )}
                   {selected.signal?.kind === "BOOLEAN1" &&
                     selectedByte !== undefined && (
-                      <div className="nifi-bits" aria-label="目标字节的位高亮">
+                      <div
+                        className="nifi-bits"
+                        aria-label={tr("目标字节的位高亮")}
+                      >
                         <code>{byteHex(selectedByte)}</code>
                         {Array.from({ length: 8 }, (_, i) => 7 - i).map(
                           (bit) => (
@@ -1261,10 +1290,14 @@ export default function NifiDecoder({
                     )}
                   {frame.timeError && (
                     <p role="alert">
-                      {frame.timeError}，无法确定该包的报文时间。
+                      {frame.timeError}
+                      {tr("，无法确定该包的报文时间。")}
                     </p>
                   )}
-                  <div className="nifi-hex" aria-label="原始报文十六进制高亮">
+                  <div
+                    className="nifi-hex"
+                    aria-label={tr("原始报文十六进制高亮")}
+                  >
                     <div className="nifi-hex-row nifi-hex-header">
                       <span>OFFSET</span>
                       {Array.from({ length: 16 }, (_, i) => (
@@ -1337,7 +1370,7 @@ export default function NifiDecoder({
                       disabled={hexPage === 0}
                       onClick={() => setHexPage((p) => p - 1)}
                     >
-                      前 256 字节
+                      {tr("前 256 字节")}
                     </Button>
                     <span>
                       {hexStart}–
@@ -1348,13 +1381,13 @@ export default function NifiDecoder({
                       disabled={hexStart + hexPageSize >= frame.bytes.length}
                       onClick={() => setHexPage((p) => p + 1)}
                     >
-                      后 256 字节
+                      {tr("后 256 字节")}
                     </Button>
                   </div>
                   <p className="help-text">
-                    黄色标记为目标信号占用的原始字节。布尔信号另显示目标
-                    bit；偏移从 0 起，原始文件偏移指解码后的字节流；PCAP
-                    另列真实抓包文件位置，跨 TCP 段时会显示多段。
+                    {tr(
+                      "黄色标记为目标信号占用的原始字节。布尔信号另显示目标 bit；偏移从 0 起，原始文件偏移指解码后的字节流；PCAP 另列真实抓包文件位置，跨 TCP 段时会显示多段。",
+                    )}
                   </p>
                 </div>
               </DialogContent>

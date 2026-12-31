@@ -1,3 +1,4 @@
+import { translate as tr } from "./language";
 import type { CaseSignal } from "./projectModel";
 import type { SignalGenerator } from "./signalGenerators";
 import {
@@ -52,18 +53,18 @@ export default function SignalGeneratorEditor({
       >
         <SelectTrigger aria-label={`生成方式 ${label}`} className="w-full">
           {mode === "constant"
-            ? "常量值"
+            ? tr("常量值")
             : mode === "random"
-              ? "随机值"
-              : "函数生成"}
+              ? tr("随机值")
+              : tr("函数生成")}
         </SelectTrigger>
         <SelectContent position="popper" align="start">
-          <SelectItem value="constant">常量值</SelectItem>
+          <SelectItem value="constant">{tr("常量值")}</SelectItem>
           <SelectItem value="random" disabled={!numericKind(signal)}>
-            随机值
+            {tr("随机值")}
           </SelectItem>
           <SelectItem value="function" disabled={!numericKind(signal)}>
-            函数生成
+            {tr("函数生成")}
           </SelectItem>
         </SelectContent>
       </Select>
@@ -79,14 +80,14 @@ export default function SignalGeneratorEditor({
               className="w-full"
               aria-invalid={value !== "0" && value !== "1"}
             >
-              {value === "0" || value === "1" ? value : "请选择 0 或 1"}
+              {value === "0" || value === "1" ? value : tr("请选择 0 或 1")}
             </SelectTrigger>
             <SelectContent position="popper" align="start">
               <SelectItem value="0">0</SelectItem>
               <SelectItem value="1">1</SelectItem>
             </SelectContent>
           </Select>
-          <small>布尔常量只能为 0 或 1。</small>
+          <small>{tr("布尔常量只能为 0 或 1。")}</small>
         </>
       )}
       {!rule && !boolean && (
@@ -105,14 +106,14 @@ export default function SignalGeneratorEditor({
             value={rule.min}
             onChange={(e) => change(value, { ...rule, min: e.target.value })}
           />
-          <span>至</span>
+          <span>{tr("至")}</span>
           <Input
             aria-label={`随机上限 ${label}`}
             disabled={disabled}
             value={rule.max}
             onChange={(e) => change(value, { ...rule, max: e.target.value })}
           />
-          <small>整数含上下限；每帧独立生成。</small>
+          <small>{tr("整数含上下限；每帧独立生成。")}</small>
         </div>
       )}
       {rule?.mode === "function" && (
@@ -128,12 +129,12 @@ export default function SignalGeneratorEditor({
             }}
           >
             <SelectTrigger aria-label={`函数示例 ${label}`} className="w-full">
-              插入示例 / 时间函数
+              {tr("插入示例 / 时间函数")}
             </SelectTrigger>
             <SelectContent position="popper" align="start">
               {timeFunctions.map((name) => (
                 <SelectItem key={name} value={`time:${name}`}>
-                  获取当前时间 · {name}
+                  {tr("获取当前时间 ·")} {name}
                 </SelectItem>
               ))}
               {functionExamples.map((x, i) => (
@@ -155,8 +156,9 @@ export default function SignalGeneratorEditor({
             }
           />
           <small>
-            Rhai 脚本，可定义 fn 函数，须返回数值或布尔值。index 从 0 开始；可用
-            seq、elapsedMs、timestamp、defaultValue。
+            {tr(
+              "Rhai 脚本，可定义 fn 函数，须返回数值或布尔值。index 从 0 开始；可用 seq、elapsedMs、timestamp、defaultValue。",
+            )}
           </small>
         </>
       )}

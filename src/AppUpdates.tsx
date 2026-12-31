@@ -1,3 +1,4 @@
+import { translate as tr } from "./language";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Download, LoaderCircle, RefreshCw } from "lucide-react";
@@ -29,9 +30,9 @@ export default function AppUpdates({
       const next = await check({ timeout: 15000 });
       pending.current = next;
       if (next) setVersion(next.version);
-      else if (manual) setStatus("当前已是最新版本");
+      else if (manual) setStatus(tr("当前已是最新版本"));
     } catch {
-      if (manual) setStatus("检查失败，请检查网络或稍后重试");
+      if (manual) setStatus(tr("检查失败，请检查网络或稍后重试"));
     } finally {
       checking.current = false;
       setIsChecking(false);
@@ -53,14 +54,14 @@ export default function AppUpdates({
   }, [status, busy]);
   if (!isTauri() || !target) return null;
   const label = busy
-    ? "正在更新应用…"
+    ? tr("正在更新应用…")
     : isChecking
-      ? "正在检查更新…"
+      ? tr("正在检查更新…")
       : version
         ? blocked
-          ? `发现新版本 ${version}，请先停止发送任务并保存工作区`
-          : `下载更新 ${version} 并重启，请先保存工作区`
-        : "检查应用更新";
+          ? `${tr("发现新版本 ")}${version}${tr("，请先停止发送任务并保存工作区")}`
+          : `${tr("下载更新 ")}${version}${tr(" 并重启，请先保存工作区")}`
+        : tr("检查应用更新");
   const Icon =
     busy || isChecking ? LoaderCircle : version ? Download : RefreshCw;
   return createPortal(
@@ -82,12 +83,12 @@ export default function AppUpdates({
           if (blocked || busy) return;
           setBusy(true);
           try {
-            setStatus("正在下载并校验更新…");
+            setStatus(tr("正在下载并校验更新…"));
             await pending.current.downloadAndInstall();
-            setStatus("安装完成，正在重启…");
+            setStatus(tr("安装完成，正在重启…"));
             await relaunch();
           } catch {
-            setStatus("更新失败，当前项目配置保留，请稍后重试");
+            setStatus(tr("更新失败，当前项目配置保留，请稍后重试"));
             setBusy(false);
           }
         }}
@@ -98,7 +99,9 @@ export default function AppUpdates({
         />
       </Button>
       <span className="sr-only" role="status">
-        {version && !status ? `发现新版本 ${version}，可下载更新` : ""}
+        {version && !status
+          ? `${tr("发现新版本 ")}${version}${tr("，可下载更新")}`
+          : ""}
       </span>
       {status && (
         <span className="app-update-status" role="status">

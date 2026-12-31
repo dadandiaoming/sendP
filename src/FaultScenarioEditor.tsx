@@ -1,3 +1,4 @@
+import { translate as tr } from "./language";
 import { useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -121,7 +122,7 @@ export default function FaultScenarioEditor({
           });
         }}
       />
-      按阶段模拟故障
+      {tr("按阶段模拟故障")}
     </label>
   );
   if (!scenario)
@@ -129,7 +130,9 @@ export default function FaultScenarioEditor({
       <>
         {toggle}
         <p className="simulation-help">
-          编排正常、故障和恢复阶段。多个信号在同一帧内联动，可按阶段切换或线性变化。
+          {tr(
+            "编排正常、故障和恢复阶段。多个信号在同一帧内联动，可按阶段切换或线性变化。",
+          )}
         </p>
       </>
     );
@@ -192,14 +195,14 @@ export default function FaultScenarioEditor({
             checked={scenario.repeat}
             onChange={(e) => patch({ repeat: e.target.checked })}
           />
-          循环场景
+          {tr("循环场景")}
         </label>
         <span>
-          {stages.length} 个阶段 · {keys.length} 个信号 · 每轮{" "}
+          {stages.length} {tr("个阶段 ·")} {keys.length} {tr("个信号 · 每轮")}{" "}
           {seconds(duration)}
         </span>
       </div>
-      <div className="scenario-timeline" aria-label="故障时间轴">
+      <div className="scenario-timeline" aria-label={tr("故障时间轴")}>
         {stages.map((s, i) => {
           const begin = start;
           start += s.durationMs;
@@ -224,7 +227,7 @@ export default function FaultScenarioEditor({
               </strong>
               <span>
                 {seconds(begin)} – {seconds(start)}
-                {stage === i ? " · 最近发送" : ""}
+                {stage === i ? tr(" · 最近发送") : ""}
               </span>
             </button>
           );
@@ -232,24 +235,24 @@ export default function FaultScenarioEditor({
       </div>
       <div className="scenario-pick">
         <Input
-          aria-label="搜索场景信号"
+          aria-label={tr("搜索场景信号")}
           value={filter}
-          placeholder="搜索信号名称或 VID"
+          placeholder={tr("搜索信号名称或 VID")}
           onChange={(e) => {
             setFilter(e.target.value);
             setPicked("");
           }}
         />
         <select
-          aria-label="场景信号"
+          aria-label={tr("场景信号")}
           value={choice?.key ?? ""}
           onChange={(e) => setPicked(e.target.value)}
         >
-          {!choice && <option value="">暂无可添加的信号</option>}
+          {!choice && <option value="">{tr("暂无可添加的信号")}</option>}
           {candidates.map((signal) => (
             <option key={signal.key} value={signal.key}>
               {signal.name} · {signal.pma?.id ?? signal.kind}
-              {Object.hasOwn(item.signals, signal.key) ? "（已选）" : ""}
+              {Object.hasOwn(item.signals, signal.key) ? tr("（已选）") : ""}
             </option>
           ))}
         </select>
@@ -268,7 +271,7 @@ export default function FaultScenarioEditor({
           }}
         >
           <Plus size={14} />
-          加入场景
+          {tr("加入场景")}
         </Button>
         <Button
           variant="outline"
@@ -276,16 +279,16 @@ export default function FaultScenarioEditor({
           disabled={stages.length >= 64}
         >
           <Plus size={14} />
-          增加阶段
+          {tr("增加阶段")}
         </Button>
       </div>
       <div className="scenario-scroll">
         <table className="console-table scenario-table" ref={table}>
           <thead>
             <tr>
-              <th>阶段名称</th>
-              <th>时长（ms）</th>
-              <th>变化方式</th>
+              <th>{tr("阶段名称")}</th>
+              <th>{tr("时长（ms）")}</th>
+              <th>{tr("变化方式")}</th>
               {keys.map((k) => (
                 <th key={k}>
                   <div className="track-heading">
@@ -308,7 +311,7 @@ export default function FaultScenarioEditor({
                   <small>{byKey.get(k)?.pma?.id ?? byKey.get(k)?.kind}</small>
                 </th>
               ))}
-              <th>调整阶段</th>
+              <th>{tr("调整阶段")}</th>
             </tr>
           </thead>
           <tbody>
@@ -353,8 +356,8 @@ export default function FaultScenarioEditor({
                       })
                     }
                   >
-                    <option value="step">阶跃</option>
-                    <option value="linear">线性</option>
+                    <option value="step">{tr("阶跃")}</option>
+                    <option value="linear">{tr("线性")}</option>
                   </select>
                 </td>
                 {keys.map((k) => {
@@ -435,18 +438,23 @@ export default function FaultScenarioEditor({
       </div>
       {!keys.length && (
         <p className="simulation-warning">
-          请先加入信号。候选列表优先显示已勾选的常量信号，最多显示 60
-          条，可搜索全表。
+          {tr(
+            "请先加入信号。候选列表优先显示已勾选的常量信号，最多显示 60 条，可搜索全表。",
+          )}
         </p>
       )}
       <p className="simulation-help">
-        线性阶段从上阶段值逐渐变化到目标值，布尔位始终直接切换。移除场景信号会恢复用例中的常量值。每列车、每个地址从首次发送开始独立计时。
+        {tr(
+          "线性阶段从上阶段值逐渐变化到目标值，布尔位始终直接切换。移除场景信号会恢复用例中的常量值。每列车、每个地址从首次发送开始独立计时。",
+        )}
       </p>
       <div className="scenario-toolbar">
         <span>
-          {scenario.repeat ? "循环运行" : "一轮后停止"} ·{" "}
-          {item.count ? `发送上限 ${item.count} 次，先到先停` : "不限制次数"} ·
-          间隔 {item.intervalMs} ms
+          {scenario.repeat ? tr("循环运行") : tr("一轮后停止")} ·{" "}
+          {item.count
+            ? `发送上限 ${item.count} 次，先到先停`
+            : tr("不限制次数")}{" "}
+          {tr("· 间隔")} {item.intervalMs} ms
         </span>
         {item.count > 0 && (
           <Button
@@ -454,7 +462,7 @@ export default function FaultScenarioEditor({
             variant="outline"
             onClick={() => onChange({ ...item, count: 0 })}
           >
-            取消次数限制
+            {tr("取消次数限制")}
           </Button>
         )}
       </div>

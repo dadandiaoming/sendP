@@ -1,3 +1,4 @@
+import { translate as tr } from "./language";
 import { useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { LocationConflict } from "./pointImport";
@@ -31,36 +32,43 @@ export default function SignalImportConflicts({
   return (
     <section
       className={`point-conflicts ${defaults ? "point-default-warnings" : ""}`}
-      aria-label={defaults ? "默认值冲突明细" : "位置冲突明细"}
+      aria-label={defaults ? tr("默认值冲突明细") : tr("位置冲突明细")}
     >
       <h4>
-        {defaults ? "默认值提示（已按 0 处理，可应用）" : "位置重复，不能导入"}
+        {defaults
+          ? tr("默认值提示（已按 0 处理，可应用）")
+          : tr("位置重复，不能导入")}
       </h4>
       {defaults ? (
         <p role="status">
-          工作表「{sheet}」中有 {conflicts.length} 组默认值提示，涉及{" "}
-          {rows.length} 行信号。不同分包复用了同一载荷位置时，建议填写包 ID
-          筛选后重新检查；相同分包内的冲突请核对源表。黄色单元格标记位置和默认值；冲突位已按
-          0 处理，不计为错误，以下列出全部明细，不受前 100 条文字错误限制。
+          {tr("工作表「")}
+          {sheet}
+          {tr("」中有")} {conflicts.length} {tr("组默认值提示，涉及")}{" "}
+          {rows.length}{" "}
+          {tr(
+            "行信号。不同分包复用了同一载荷位置时，建议填写包 ID 筛选后重新检查；相同分包内的冲突请核对源表。黄色单元格标记位置和默认值；冲突位已按 0 处理，不计为错误，以下列出全部明细，不受前 100 条文字错误限制。",
+          )}
         </p>
       ) : (
         <p role="alert">
-          工作表「{sheet}」中有 {conflicts.length} 组重复位置，涉及{" "}
-          {rows.length} 行信号。同一包 ID 下，UNSIGNED8/16/32、INTEGER8/16/32
-          的字节偏移不能重复，不考虑位偏移。其他类型继续按包
-          ID、字节偏移和位偏移检查位置重复；默认值相同也不能重复。请修正 Excel
-          后重新选择文件并检查。
+          {tr("工作表「")}
+          {sheet}
+          {tr("」中有")} {conflicts.length} {tr("组重复位置，涉及")}{" "}
+          {rows.length}{" "}
+          {tr(
+            "行信号。同一包 ID 下，UNSIGNED8/16/32、INTEGER8/16/32 的字节偏移不能重复，不考虑位偏移。其他类型继续按包 ID、字节偏移和位偏移检查位置重复；默认值相同也不能重复。请修正 Excel 后重新选择文件并检查。",
+          )}
         </p>
       )}
       <p className="help-text">
         {defaults
-          ? "字节和位列展示发生冲突的实际位置；默认值保留 Excel 原文。"
-          : "以下字节 / 位偏移均为源 Excel 中的值，空白位偏移按 0 校验。"}
+          ? tr("字节和位列展示发生冲突的实际位置；默认值保留 Excel 原文。")
+          : tr("以下字节 / 位偏移均为源 Excel 中的值，空白位偏移按 0 校验。")}
       </p>
       <div
         className="point-preview"
         tabIndex={0}
-        aria-label="冲突信号表，可滚动"
+        aria-label={tr("冲突信号表，可滚动")}
       >
         <table>
           <thead>
@@ -69,12 +77,12 @@ export default function SignalImportConflicts({
                 "冲突依据",
                 "包 ID",
                 "字节偏移",
-                "位偏移",
+                tr("位偏移"),
                 "VID",
-                "Excel 行号",
-                "信号名称",
-                "类型",
-                "默认值",
+                tr("Excel 行号"),
+                tr("信号名称"),
+                tr("类型"),
+                tr("默认值"),
               ].map((label) => (
                 <th scope="col" key={label}>
                   {label}
@@ -101,11 +109,11 @@ export default function SignalImportConflicts({
                     <td>
                       {defaults
                         ? signals.length === 1
-                          ? "默认值无效，已置0"
-                          : "默认位值冲突，已置0"
+                          ? tr("默认值无效，已置0")
+                          : tr("默认位值冲突，已置0")
                         : byteOnly
-                          ? "整数起始字节重复"
-                          : "字节/位位置重复"}
+                          ? tr("整数起始字节重复")
+                          : tr("字节/位位置重复")}
                     </td>
                     <td>{signal.packageId ?? packageId}</td>
                     <td data-conflict-cell="true">{byteOffset}</td>
@@ -129,23 +137,23 @@ export default function SignalImportConflicts({
       </div>
       <div className="point-import-actions">
         <span aria-live="polite">
-          第 {page * PAGE_SIZE + 1}–
-          {Math.min((page + 1) * PAGE_SIZE, rows.length)} 行 / 共 {rows.length}{" "}
-          行
+          {tr("第")} {page * PAGE_SIZE + 1}–
+          {Math.min((page + 1) * PAGE_SIZE, rows.length)} {tr("行 / 共")}{" "}
+          {rows.length} {tr("行")}
         </span>
         <Button
           variant="outline"
           disabled={page === 0}
           onClick={() => setPage(page - 1)}
         >
-          上一页
+          {tr("上一页")}
         </Button>
         <Button
           variant="outline"
           disabled={(page + 1) * PAGE_SIZE >= rows.length}
           onClick={() => setPage(page + 1)}
         >
-          下一页
+          {tr("下一页")}
         </Button>
         <Button
           variant="outline"
@@ -168,7 +176,7 @@ export default function SignalImportConflicts({
                   2,
                 ),
               });
-              if (path) setStatus(`已保存：${path}`);
+              if (path) setStatus(`${tr("已保存：")}${path}`);
             } catch (e) {
               setStatus(`导出失败：${String(e)}`);
             } finally {
@@ -176,7 +184,7 @@ export default function SignalImportConflicts({
             }
           }}
         >
-          {saving ? "导出中…" : "导出全部冲突明细"}
+          {saving ? tr("导出中…") : tr("导出全部冲突明细")}
         </Button>
       </div>
       {status && <p role="status">{status}</p>}
