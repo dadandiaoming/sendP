@@ -11,6 +11,7 @@ import {
   isNumericSignal,
   SIGNAL_TRACE_WINDOW_MS,
   traceDomain,
+  traceGapMs,
   traceSegments,
 } from "./signalTrace";
 import type { SignalPoint } from "./signalTrace";
@@ -119,6 +120,12 @@ export default function CaseSignalCharts({
     [keys, byKey, history, revision],
   );
   const frames = history?.frames ?? [];
+  const intervalMs =
+    target?.item.intervalMs ?? selected?.item.intervalMs ?? 500;
+  const gapMs = useMemo(
+    () => traceGapMs(history?.frames ?? [], intervalMs),
+    [history, revision, intervalMs],
+  );
   const lastTime = Math.max(
     target?.startedAt ?? 0,
     target && isCaseActive(target)
@@ -358,7 +365,7 @@ export default function CaseSignalCharts({
                 )}
                 start={start}
                 end={end}
-                interval={target?.item.intervalMs ?? selected.item.intervalMs}
+                gapMs={gapMs}
                 inspected={inspected}
                 inspect={setHoveredAt}
                 configured={generatorLabel(
@@ -457,7 +464,7 @@ function SignalPlot({
   points,
   start,
   end,
-  interval,
+  gapMs,
   inspected,
   inspect,
   configured,
@@ -466,7 +473,7 @@ function SignalPlot({
   points: SignalPoint[];
   start: number;
   end: number;
-  interval: number;
+  gapMs: number;
   inspected?: number;
   inspect: (timestamp: number | null) => void;
   configured: string;
@@ -508,7 +515,7 @@ function SignalPlot({
     ((value / scale - domain.min / scale) /
       (domain.max / scale - domain.min / scale)) *
       (bottom - top);
-  const segments = traceSegments(points, interval);
+  const segments = traceSegments(points, gapMs);
   const path = segments
     .map((segment) =>
       segment

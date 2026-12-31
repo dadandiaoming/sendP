@@ -8,6 +8,7 @@ import {
   newSignalHistory,
   SignalTracePool,
   traceDomain,
+  traceGapMs,
   traceSegments,
 } from "./signalTrace";
 import type { NetworkEvent } from "./types";
@@ -116,6 +117,20 @@ describe("actual TX trace retention and decoding", () => {
       value: null,
     });
   });
+  it.each([0, 1])(
+    "connects regular slow samples at %i and breaks at a pause",
+    (value) => {
+      const points = [0, 3000, 4590, 6250, 7900, 9580, 18000].map(
+        (timestamp) => ({
+          timestamp,
+          value,
+          display: String(value),
+        }),
+      );
+      const segments = traceSegments(points, traceGapMs(points, 500));
+      expect(segments.map((segment) => segment.length)).toEqual([6, 1]);
+    },
+  );
   it("breaks lines at missing values or long gaps and produces finite domains for extreme floats", () => {
     const points = [
       { timestamp: 0, value: 1, display: "1" },
@@ -123,7 +138,9 @@ describe("actual TX trace retention and decoding", () => {
       { timestamp: 1000, value: 2, display: "2" },
       { timestamp: 9000, value: 3, display: "3" },
     ];
-    expect(traceSegments(points, 500).map((s) => s.length)).toEqual([1, 1, 1]);
+    expect(
+      traceSegments(points, traceGapMs(points, 500)).map((s) => s.length),
+    ).toEqual([1, 1, 1]);
     const domain = traceDomain(
       [
         { timestamp: 1, value: -Number.MAX_VALUE, display: "" },

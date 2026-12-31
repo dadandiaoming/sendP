@@ -42,14 +42,14 @@ describe("selected case signal charts", () => {
     const key = caseKey(project.id, item.id),
       run = runner.runs[key];
     const now = Date.now();
-    run.startedAt = now - 2000;
+    run.startedAt = now - 5000;
     for (let i = 0; i < 3; i++)
       runner.receive({
         connectionId: run.id,
         kind: "tx",
         peer: "",
         message: "",
-        timestamp: now - 1000 + i * 300,
+        timestamp: now - 4500 + i * 1900,
         bytes: [0, 40 + i],
         spans: [{ id: "speed", name: "转速", offset: 0, length: 2 }],
         tx: i + 1,

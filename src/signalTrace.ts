@@ -139,8 +139,25 @@ export function decodeSignalTrace(
     };
   });
 }
-export function traceSegments(points: SignalPoint[], intervalMs: number) {
-  const gap = Math.max(1500, intervalMs * 2.5, SIGNAL_TRACE_BUCKET_MS * 2.5);
+export function traceGapMs(
+  frames: readonly { timestamp: number }[],
+  intervalMs: number,
+) {
+  const intervals: number[] = [];
+  for (let i = 1; i < frames.length; i++) {
+    const elapsed = frames[i].timestamp - frames[i - 1].timestamp;
+    if (elapsed > 0) intervals.push(elapsed);
+  }
+  // A single pause is not enough evidence to establish a slower sampling rate.
+  intervals.sort((a, b) => a - b);
+  const observed =
+    intervals.length >= 2
+      ? intervals[Math.floor((intervals.length - 1) / 2)]
+      : 0;
+  return Math.max(1500, intervalMs * 2.5, observed * 2.5);
+}
+
+export function traceSegments(points: SignalPoint[], gapMs: number) {
   const segments: SignalPoint[][] = [];
   for (const point of points) {
     if (point.value === null) {
@@ -151,7 +168,7 @@ export function traceSegments(points: SignalPoint[], intervalMs: number) {
     if (!segment || !segment.length) {
       if (segment) segment.push(point);
       else segments.push([point]);
-    } else if (point.timestamp - segment.at(-1)!.timestamp > gap)
+    } else if (point.timestamp - segment.at(-1)!.timestamp > gapMs)
       segments.push([point]);
     else segment.push(point);
   }
