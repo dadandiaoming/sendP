@@ -5,6 +5,7 @@ import ProjectPicker from "./ProjectPicker";
 import ProjectSettings from "./ProjectSettings";
 import ProjectConsole from "./ProjectConsole";
 import NifiDecoder from "./NifiPacketInspector";
+import JsonMessageLog from "./JsonMessageLog";
 import { initialWorkspace } from "./types";
 import { newCase } from "./projectModel";
 import { createProjectWorkspace, BLANK_TEMPLATE_ID } from "./projectWorkflow";
@@ -139,6 +140,14 @@ describe("project entry and two-area page rendering", () => {
     expect(html).toContain('aria-label="查询帧序列号"');
     expect(html).toContain("全量表包 ID = 帧序列号 + 1");
     expect(html).not.toContain("NaN");
+  });
+  it("renders the JSON message log as a collapsed accordion by default", () => {
+    const html = renderToString(<JsonMessageLog />);
+    expect(html).toContain('class="panel json-message-log"');
+    expect(html).toContain("<summary");
+    expect(html).toContain("JSON 消息收发");
+    expect(html).not.toContain('class="panel json-message-log" open');
+    expect(html).not.toContain('open=""');
   });
   it("renders Kafka producer address configuration fields and protocol tag", () => {
     const { workspace: ws, project } = fixture();

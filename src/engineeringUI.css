@@ -448,6 +448,30 @@ summary:focus-visible {
 .json-message-log {
   min-width: 0;
 }
+.json-message-log > summary {
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+.json-message-log > summary::-webkit-details-marker {
+  display: none;
+}
+.json-message-log > summary:hover {
+  background: var(--hover);
+}
+.json-message-log > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.json-message-log:not([open]) > summary {
+  border-bottom: 0;
+}
+.json-message-log .accordion-chevron {
+  transition: transform 0.18s ease;
+}
+.json-message-log[open] .accordion-chevron {
+  transform: rotate(180deg);
+}
 .json-message-log ol {
   margin: 0;
   padding: 0 16px;

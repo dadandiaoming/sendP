@@ -1,13 +1,20 @@
+import { ChevronDown } from "lucide-react";
 import type { CaseRun } from "./caseRunner";
 
 export default function JsonMessageLog({ run }: { run?: CaseRun }) {
   const messages = run?.messages ?? [];
   return (
-    <section className="panel json-message-log">
-      <div className="panel-heading">
-        <h2>JSON 消息收发</h2>
-        <span className="subtle">最近 20 条 · 单条展示前 64 KiB</span>
-      </div>
+    <details className="panel json-message-log">
+      <summary className="panel-heading">
+        <div>
+          <ChevronDown size={16} className="accordion-chevron" />
+          <h2>JSON 消息收发</h2>
+        </div>
+        <span className="subtle">
+          {messages.length ? `最近 ${messages.length} 条` : "点击展开"} ·
+          单条展示前 64 KiB
+        </span>
+      </summary>
       {!messages.length ? (
         <p className="console-empty">
           启动用例后，在这里查看发送内容与服务端返回的消息。
@@ -25,6 +32,6 @@ export default function JsonMessageLog({ run }: { run?: CaseRun }) {
           ))}
         </ol>
       )}
-    </section>
+    </details>
   );
 }
