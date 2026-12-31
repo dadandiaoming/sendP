@@ -883,7 +883,7 @@
   margin-top: 5px;
 }
 .endpoint-runs {
-  margin-bottom: 18px;
+  margin-bottom: var(--console-section-gap, 16px);
 }
 .endpoint-runs .panel-heading {
   padding: 15px 18px;

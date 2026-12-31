@@ -14,7 +14,9 @@ import {
   traceGapMs,
   traceSegments,
 } from "./signalTrace";
-import type { SignalPoint } from "./signalTrace";
+import type { SignalHistory, SignalPoint } from "./signalTrace";
+import { CONDUCTOR_PALETTE } from "./conductor";
+import { ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -42,6 +44,24 @@ const number = (value: number) =>
         value,
       );
 
+type PlotSeries = {
+  id: string;
+  name: string;
+  color: string;
+  points: SignalPoint[];
+  configured: string;
+};
+
+type TargetView = {
+  id: string;
+  name: string;
+  color: string;
+  target: CaseRun;
+  history?: SignalHistory;
+  frames: NonNullable<CaseRun["signalHistory"]>["frames"];
+  revision: number;
+};
+
 export default function CaseSignalCharts({
   cases,
   selectedKey,
@@ -52,6 +72,7 @@ export default function CaseSignalCharts({
   onAddressChange,
   caseActions,
   caseContext,
+  initialTargetKeys,
 }: {
   cases: ChartCase[];
   selectedKey: string;
@@ -62,38 +83,85 @@ export default function CaseSignalCharts({
   onAddressChange?: (id: string) => void;
   caseActions?: ReactNode;
   caseContext?: ReactNode;
+  initialTargetKeys?: string[];
 }) {
   const selected = cases.find((item) => item.key === selectedKey);
   const run = selected?.run;
   const [address, setAddress] = useState("");
+  const [selectedTargetIds, setSelectedTargetIds] = useState<string[]>(
+    () => initialTargetKeys ?? [],
+  );
   const [search, setSearch] = useState("");
+  const [targetSearch, setTargetSearch] = useState("");
   const [inspectedAt, setInspectedAt] = useState<number | null>(null);
   const [hoveredAt, setHoveredAt] = useState<number | null>(null);
   const [showPicker, setShowPicker] = useState(false);
+  const [showTargetPicker, setShowTargetPicker] = useState(false);
   const [windowMs, setWindowMs] = useState(0);
+  const emittedAddress = useRef<string | undefined>(undefined);
+  const previousAddressId = useRef<string | undefined>(addressId);
   const targets = run?.targets ?? (run ? [run] : []);
-  const target =
-    targets.find((target) => targetKey(target) === (addressId ?? address)) ??
-    targets[0];
-  const available = useMemo(
-    () =>
-      (target
-        ? [...target.signalIndex.values()]
-        : (selected?.signals ?? [])
-      ).filter(isNumericSignal),
-    [target?.signalIndex, selected?.signals],
+  const targetIds = targets.map(targetKey);
+  const targetIdsSignature = targetIds.join("\u0001");
+  const validSelected = selectedTargetIds.filter((id) =>
+    targetIds.includes(id),
   );
+  const fallbackTargetId =
+    (addressId && targetIds.includes(addressId) ? addressId : undefined) ??
+    (address && targetIds.includes(address) ? address : undefined) ??
+    targetIds[0];
+  const activeTargetIds = validSelected.length
+    ? validSelected
+    : fallbackTargetId
+      ? [fallbackTargetId]
+      : [];
+  const selectedIdsSignature = activeTargetIds.join("\u0001");
+  const selectedTargets = targets.filter((target) =>
+    activeTargetIds.includes(targetKey(target)),
+  );
+  const target = selectedTargets[0];
+  const multiTarget = targets.length > 1;
+  const views: TargetView[] = selectedTargets.map((item) => {
+    const id = targetKey(item);
+    const index = targetIds.indexOf(id);
+    return {
+      id,
+      name: targetName(item),
+      color: CONDUCTOR_PALETTE[Math.max(0, index) % CONDUCTOR_PALETTE.length],
+      target: item,
+      history: item.signalHistory,
+      frames: item.signalHistory?.frames ?? [],
+      revision: item.signalHistory?.revision ?? 0,
+    };
+  });
+  const viewsSignature = views
+    .map((view) => `${view.id}:${view.revision}`)
+    .join("|");
+  const available = useMemo(() => {
+    const source = selectedTargets.length
+      ? selectedTargets.flatMap((item) => [...item.signalIndex.values()])
+      : (selected?.signals ?? []);
+    const seen = new Set<string>();
+    const result: CaseSignal[] = [];
+    for (const signal of source) {
+      if (seen.has(signal.key) || !isNumericSignal(signal)) continue;
+      seen.add(signal.key);
+      result.push(signal);
+    }
+    return result;
+  }, [selectedIdsSignature, selected?.key, selected?.signals]);
   const byKey = useMemo(
     () => new Map(available.map((s) => [s.key, s])),
     [available],
   );
+  const configSource = target?.item ?? selected?.item;
   const preferred = available.filter((s) =>
-    Object.hasOwn((target?.item ?? selected?.item)?.signals ?? {}, s.key),
+    Object.hasOwn(configSource?.signals ?? {}, s.key),
   );
   const [keys, setKeys] = useState<string[]>(() =>
     (preferred.length ? preferred : available).slice(0, 4).map((s) => s.key),
   );
-  const selectionVersion = `${selected?.key}/${target?.id ?? "new"}/${available.length}/${available[0]?.table?.source.id ?? "builtin"}`;
+  const selectionVersion = `${selected?.key}/${available.length}/${available[0]?.table?.source.id ?? "builtin"}`;
   useEffect(() => {
     setKeys(
       (preferred.length ? preferred : available).slice(0, 4).map((s) => s.key),
@@ -104,53 +172,117 @@ export default function CaseSignalCharts({
   }, [selectionVersion]);
   useEffect(() => {
     setAddress("");
+    setSelectedTargetIds(initialTargetKeys ?? []);
+    previousAddressId.current = addressId;
+    emittedAddress.current = undefined;
     setInspectedAt(null);
     setHoveredAt(null);
+    setSearch("");
+    setTargetSearch("");
+    setShowTargetPicker(false);
   }, [selectedKey]);
-  const history = target?.signalHistory;
-  const revision = history?.revision ?? 0;
+  useEffect(() => {
+    if (addressId === previousAddressId.current) return;
+    previousAddressId.current = addressId;
+    if (addressId && addressId === emittedAddress.current) {
+      emittedAddress.current = undefined;
+      return;
+    }
+    emittedAddress.current = undefined;
+    setSelectedTargetIds(addressId ? [addressId] : []);
+    setInspectedAt(null);
+    setHoveredAt(null);
+  }, [addressId]);
   const plotted = useMemo(
     () =>
       keys.flatMap((key) => {
         const signal = byKey.get(key);
-        return signal
-          ? [{ signal, points: decodeSignalTrace(history, signal) }]
-          : [];
+        if (!signal) return [];
+        const series: PlotSeries[] = views.map((view) => ({
+          id: view.id,
+          name: view.name,
+          color: view.color,
+          points: decodeSignalTrace(view.history, signal),
+          configured: generatorLabel(
+            view.target.item,
+            signal.key,
+            signal.defaultValue,
+          ),
+        }));
+        return [{ signal, series }];
       }),
-    [keys, byKey, history, revision],
+    [keys, byKey, viewsSignature],
   );
-  const frames = history?.frames ?? [];
   const intervalMs =
     target?.item.intervalMs ?? selected?.item.intervalMs ?? 500;
   const gapMs = useMemo(
-    () => traceGapMs(history?.frames ?? [], intervalMs),
-    [history, revision, intervalMs],
+    () =>
+      views.length
+        ? Math.max(...views.map((view) => traceGapMs(view.frames, intervalMs)))
+        : traceGapMs([], intervalMs),
+    [viewsSignature, intervalMs],
   );
-  const lastTime = Math.max(
-    target?.startedAt ?? 0,
-    target && isCaseActive(target)
-      ? now
-      : (frames.at(-1)?.timestamp ?? target?.endedAt ?? now),
+  const activeSelected = views.some((view) => isCaseActive(view.target));
+  const lastTime = views.length
+    ? Math.max(
+        ...views.map((view) =>
+          Math.max(
+            view.target.startedAt ?? 0,
+            isCaseActive(view.target)
+              ? now
+              : (view.frames.at(-1)?.timestamp ?? view.target.endedAt ?? now),
+          ),
+        ),
+      )
+    : now;
+  const firstFrameTimes = views.flatMap((view) =>
+    view.frames.length ? [view.frames[0].timestamp] : [],
   );
+  const firstSampled = firstFrameTimes.length
+    ? Math.min(...firstFrameTimes)
+    : lastTime;
   const fitDuration = Math.max(
     200,
-    Math.min(1000, target?.item.intervalMs ?? 500),
-    lastTime - (frames[0]?.timestamp ?? lastTime),
+    Math.min(1000, intervalMs),
+    lastTime - firstSampled,
   );
   const padding = windowMs === 0 ? Math.max(50, fitDuration * 0.05) : 0;
-  const end = lastTime + (target && !isCaseActive(target) ? padding : 0);
+  const end = lastTime + (views.length && !activeSelected ? padding : 0);
   const start =
     end -
     (windowMs || Math.min(SIGNAL_TRACE_WINDOW_MS, fitDuration + padding * 2));
-  const visibleFrames = frames.filter(
-    (frame) => frame.timestamp >= start && frame.timestamp <= end,
+  const timeline = useMemo(() => {
+    const timestamps = new Set<number>();
+    for (const view of views)
+      for (const frame of view.frames)
+        if (frame.timestamp >= start && frame.timestamp <= end)
+          timestamps.add(frame.timestamp);
+    return [...timestamps].sort((a, b) => a - b);
+  }, [viewsSignature, start, end]);
+  const visibleFrameRows = useMemo(
+    () =>
+      views
+        .flatMap((view) =>
+          view.frames
+            .filter(
+              (frame) => frame.timestamp >= start && frame.timestamp <= end,
+            )
+            .map((frame) => ({
+              targetId: view.id,
+              targetName: view.name,
+              frame,
+            })),
+        )
+        .sort((a, b) => b.frame.timestamp - a.frame.timestamp),
+    [viewsSignature, start, end],
   );
   const activeAt = hoveredAt ?? inspectedAt;
   const selectedIndex =
     activeAt === null
-      ? visibleFrames.length - 1
-      : nearestIndex(visibleFrames, activeAt);
-  const inspected = visibleFrames[selectedIndex]?.timestamp;
+      ? timeline.length - 1
+      : nearestTimestampIndex(timeline, activeAt);
+  const inspected = timeline[selectedIndex];
+  const truncated = views.some((view) => view.history?.truncated);
   const matches = useMemo(() => {
     const query = search.trim().toLowerCase();
     return available.filter(
@@ -159,6 +291,21 @@ export default function CaseSignalCharts({
         `${s.name} ${s.description} ${s.key}`.toLowerCase().includes(query),
     );
   }, [available, search]);
+  const targetQuery = targetSearch.trim().toLowerCase();
+  const filteredTargets = targets.filter((item) => {
+    if (!targetQuery) return true;
+    return (
+      targetName(item).toLowerCase().includes(targetQuery) ||
+      (item.fleetTrain ?? "").toLowerCase().includes(targetQuery) ||
+      item.connection.name.toLowerCase().includes(targetQuery)
+    );
+  });
+  const targetColor = new Map(
+    targets.map((item, index) => [
+      targetKey(item),
+      CONDUCTOR_PALETTE[index % CONDUCTOR_PALETTE.length],
+    ]),
+  );
   const addresses = targets.length
     ? targets.map((t) => ({ id: targetKey(t), name: targetName(t) }))
     : connections.filter(
@@ -170,6 +317,38 @@ export default function CaseSignalCharts({
     address ||
     addresses[0]?.id ||
     "";
+
+  function commitTargets(nextIds: string[]) {
+    const next = targetIds.filter((id) => nextIds.includes(id));
+    const resolved = next.length ? next : targetIds.slice(0, 1);
+    if (!resolved.length) return;
+    setSelectedTargetIds(resolved);
+    setInspectedAt(null);
+    setHoveredAt(null);
+    const primary = resolved[0];
+    if (onAddressChange) {
+      if (addressId !== primary) {
+        emittedAddress.current = primary;
+        onAddressChange(primary);
+      }
+    } else setAddress(primary);
+  }
+  function toggleTarget(id: string, checked: boolean) {
+    const next = checked
+      ? targetIds.filter(
+          (item) => activeTargetIds.includes(item) || item === id,
+        )
+      : activeTargetIds.filter((item) => item !== id);
+    if (!next.length) return;
+    commitTargets(next);
+  }
+  function selectFilteredTargets() {
+    commitTargets(
+      targetIds.filter((id) =>
+        filteredTargets.some((item) => targetKey(item) === id),
+      ),
+    );
+  }
 
   const casePicker = (
     <label>
@@ -201,7 +380,7 @@ export default function CaseSignalCharts({
         <div>
           <h2>实际信号与曲线</h2>
           <p>
-            选择用例和目标地址查看实际发送值；悬浮曲线查看对应时刻，勾选信号可切换观察内容。
+            选择用例、列车或地址查看实际发送值；可同时勾选多列车叠加对比，悬浮曲线查看对应时刻，勾选信号可切换观察内容。
           </p>
         </div>
         <span className="trace-source-badge">实际发送采样</span>
@@ -217,36 +396,60 @@ export default function CaseSignalCharts({
       )}
       <div className="signal-chart-controls">
         {!caseActions && casePicker}
-        <label>
-          {selected?.item.fleet
-            ? "观察列车与地址"
-            : caseActions
-              ? "观察地址（仅切换曲线）"
-              : "目标地址"}
-          <Select
-            disabled={!selected || !addresses.length}
-            value={observed}
-            onValueChange={(v) => {
-              if (onAddressChange) onAddressChange(v);
-              else setAddress(v);
-              setInspectedAt(null);
-              setHoveredAt(null);
-            }}
-          >
-            <SelectTrigger aria-label="图表目标地址">
-              <SelectValue
-                placeholder={addresses.length ? "选择地址" : "尚无发送地址"}
-              />
-            </SelectTrigger>
-            <SelectContent>
-              {addresses.map((c) => (
-                <SelectItem key={c.id} value={c.id}>
-                  {c.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </label>
+        {multiTarget ? (
+          <div className="trace-target-control">
+            <span>
+              {selected?.item.fleet
+                ? "观察列车与地址（可多选）"
+                : "观察地址（可多选）"}
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              className="trace-target-toggle"
+              aria-label="图表目标地址"
+              aria-expanded={showTargetPicker}
+              onClick={() => setShowTargetPicker((value) => !value)}
+            >
+              <span>
+                选择观察目标 · {activeTargetIds.length} / {targets.length}
+              </span>
+              <ChevronDown size={14} />
+            </Button>
+          </div>
+        ) : (
+          <label>
+            {selected?.item.fleet
+              ? "观察列车与地址"
+              : caseActions
+                ? "观察地址（仅切换曲线）"
+                : "目标地址"}
+            <Select
+              disabled={!selected || !addresses.length}
+              value={observed}
+              onValueChange={(v) => {
+                if (onAddressChange) onAddressChange(v);
+                else setAddress(v);
+                setSelectedTargetIds([v]);
+                setInspectedAt(null);
+                setHoveredAt(null);
+              }}
+            >
+              <SelectTrigger aria-label="图表目标地址">
+                <SelectValue
+                  placeholder={addresses.length ? "选择地址" : "尚无发送地址"}
+                />
+              </SelectTrigger>
+              <SelectContent>
+                {addresses.map((c) => (
+                  <SelectItem key={c.id} value={c.id}>
+                    {c.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </label>
+        )}
         <label>
           时间范围
           <Select
@@ -277,10 +480,73 @@ export default function CaseSignalCharts({
           选择观察信号 · {keys.length} / 8
         </Button>
         <span className="trace-time-label">
-          {visibleFrames.length} 个采样 · {windowMs ? "最近" : "适配"}{" "}
-          {number((end - start) / 1000)} 秒
+          {`${visibleFrameRows.length} 个采样${views.length > 1 ? ` · ${views.length} 个目标叠加` : ""} · ${windowMs ? "最近" : "适配"} ${number((end - start) / 1000)} 秒`}
         </span>
       </div>
+      {showTargetPicker && multiTarget && (
+        <div className="trace-target-picker">
+          <div className="trace-target-picker-tools">
+            <Input
+              aria-label="搜索观察列车或地址"
+              placeholder="搜索车号或地址"
+              value={targetSearch}
+              onChange={(e) => setTargetSearch(e.target.value)}
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!filteredTargets.length}
+              onClick={selectFilteredTargets}
+            >
+              全选当前
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={activeTargetIds.length <= 1}
+              onClick={() => commitTargets(activeTargetIds.slice(0, 1))}
+            >
+              只保留首个
+            </Button>
+            <span>
+              已选 {activeTargetIds.length} / {targets.length}{" "}
+              个，可同时勾选多列车或地址叠加对比。
+            </span>
+          </div>
+          {filteredTargets.length ? (
+            <div className="trace-target-options">
+              {filteredTargets.map((item) => {
+                const id = targetKey(item);
+                const checked = activeTargetIds.includes(id);
+                return (
+                  <label key={id}>
+                    <input
+                      type="checkbox"
+                      aria-label={`观察 ${targetName(item)}`}
+                      checked={checked}
+                      disabled={checked && activeTargetIds.length === 1}
+                      onChange={(e) =>
+                        toggleTarget(id, e.currentTarget.checked)
+                      }
+                    />
+                    <i
+                      className="trace-target-swatch"
+                      style={{
+                        background: targetColor.get(id) ?? CONDUCTOR_PALETTE[0],
+                      }}
+                    />
+                    <span>{targetName(item)}</span>
+                  </label>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="help-text">没有匹配的列车或地址。</p>
+          )}
+        </div>
+      )}
       {showPicker && selected && (
         <div className="trace-signal-picker">
           <div>
@@ -346,37 +612,40 @@ export default function CaseSignalCharts({
         </div>
       ) : (
         <>
-          {!visibleFrames.length && (
+          {!visibleFrameRows.length && (
             <div className="trace-status" role="status">
-              {run
-                ? history?.truncated
-                  ? "该地址的较早采样已被缓存淘汰，重新运行后可继续观察。"
-                  : "该地址当前时间范围内没有 TX 采样，请启动或等待实际发送。"
+              {views.length
+                ? truncated
+                  ? views.length > 1
+                    ? "部分所选目标的较早采样已被缓存淘汰，重新运行后可继续观察。"
+                    : "该地址的较早采样已被缓存淘汰，重新运行后可继续观察。"
+                  : views.length > 1
+                    ? "所选目标当前时间范围内没有 TX 采样，请启动或等待实际发送。"
+                    : "该地址当前时间范围内没有 TX 采样，请启动或等待实际发送。"
                 : "此用例尚未执行。启动后会绘制实际值，不使用配置值模拟曲线。"}
             </div>
           )}
           <div className="signal-chart-grid">
-            {plotted.map(({ signal, points }) => (
+            {plotted.map(({ signal, series }) => (
               <SignalPlot
-                key={`${selectionVersion}/${signal.key}`}
+                key={`${selectionVersion}/${selectedIdsSignature}/${signal.key}`}
                 signal={signal}
-                points={points.filter(
-                  (p) => p.timestamp >= start && p.timestamp <= end,
-                )}
+                series={series.map((item) => ({
+                  ...item,
+                  points: item.points.filter(
+                    (point) =>
+                      point.timestamp >= start && point.timestamp <= end,
+                  ),
+                }))}
                 start={start}
                 end={end}
                 gapMs={gapMs}
                 inspected={inspected}
                 inspect={setHoveredAt}
-                configured={generatorLabel(
-                  target?.item ?? selected.item,
-                  signal.key,
-                  signal.defaultValue,
-                )}
               />
             ))}
           </div>
-          {visibleFrames.length > 0 && (
+          {timeline.length > 0 && (
             <div className="trace-inspector">
               <label>
                 查看发送时刻
@@ -384,15 +653,13 @@ export default function CaseSignalCharts({
                   aria-label="信号图表采样时刻"
                   type="range"
                   min="0"
-                  max={visibleFrames.length - 1}
+                  max={timeline.length - 1}
                   value={Math.max(0, selectedIndex)}
                   aria-valuetext={
                     inspected === undefined ? "尚无采样" : time(inspected)
                   }
                   onChange={(e) =>
-                    setInspectedAt(
-                      visibleFrames[Number(e.target.value)].timestamp,
-                    )
+                    setInspectedAt(timeline[Number(e.target.value)])
                   }
                 />
               </label>
@@ -412,26 +679,29 @@ export default function CaseSignalCharts({
                 <thead>
                   <tr>
                     <th>实际发送时间</th>
+                    {multiTarget && <th>列车 / 地址</th>}
                     {plotted.map(({ signal }) => (
                       <th key={signal.key}>{signal.name}</th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
-                  {[...visibleFrames]
-                    .reverse()
-                    .slice(0, 30)
-                    .map((frame) => (
-                      <tr key={frame.id}>
-                        <td>{time(frame.timestamp)}</td>
-                        {plotted.map(({ signal, points }) => (
-                          <td className="mono" key={signal.key}>
-                            {points.find((p) => p.timestamp === frame.timestamp)
-                              ?.display ?? "—"}
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
+                  {visibleFrameRows.slice(0, 30).map((row) => (
+                    <tr key={`${row.targetId}/${row.frame.id}`}>
+                      <td>{time(row.frame.timestamp)}</td>
+                      {multiTarget && <td>{row.targetName}</td>}
+                      {plotted.map(({ signal, series }) => (
+                        <td className="mono" key={signal.key}>
+                          {series
+                            .find((item) => item.id === row.targetId)
+                            ?.points.find(
+                              (point) =>
+                                point.timestamp === row.frame.timestamp,
+                            )?.display ?? "—"}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
@@ -441,11 +711,22 @@ export default function CaseSignalCharts({
       <p className="trace-footnote">
         每个地址每 100 ms 保留最后一帧，最多 600
         帧；快速变化可能被采样省略。布尔值使用阶梯线，缺失或不可解码的值留空，不延伸到未发送的时间。
-        {history?.truncated && " 部分较早采样已因缓存上限淘汰。"}
+        {truncated && " 部分较早采样已因缓存上限淘汰。"}
         重启用例会清空该次采样；记录不跨应用重启保存。
       </p>
     </section>
   );
+}
+
+function nearestTimestampIndex(timestamps: number[], timestamp: number) {
+  let selected = 0;
+  for (let index = 1; index < timestamps.length; index++)
+    if (
+      Math.abs(timestamps[index] - timestamp) <
+      Math.abs(timestamps[selected] - timestamp)
+    )
+      selected = index;
+  return selected;
 }
 
 function nearestIndex(points: { timestamp: number }[], timestamp: number) {
@@ -461,22 +742,20 @@ function nearestIndex(points: { timestamp: number }[], timestamp: number) {
 
 function SignalPlot({
   signal,
-  points,
+  series,
   start,
   end,
   gapMs,
   inspected,
   inspect,
-  configured,
 }: {
   signal: CaseSignal;
-  points: SignalPoint[];
+  series: PlotSeries[];
   start: number;
   end: number;
   gapMs: number;
   inspected?: number;
   inspect: (timestamp: number | null) => void;
-  configured: string;
 }) {
   const svg = useRef<SVGSVGElement>(null);
   const [width, setWidth] = useState(640);
@@ -494,9 +773,11 @@ function SignalPlot({
     resize.observe(svg.current);
     return () => resize.disconnect();
   }, []);
+  const multi = series.length > 1;
   const boolean = signal.kind === "BOOLEAN1";
   const baseline = Number(signal.defaultValue);
-  const rawDomain = traceDomain(points, boolean, baseline);
+  const allPoints = series.flatMap((item) => item.points);
+  const rawDomain = traceDomain(allPoints, boolean, baseline);
   const domain = {
     ...rawDomain,
     min: /^(?:u\d|UNSIGNED)/.test(signal.kind)
@@ -515,27 +796,51 @@ function SignalPlot({
     ((value / scale - domain.min / scale) /
       (domain.max / scale - domain.min / scale)) *
       (bottom - top);
-  const segments = traceSegments(points, gapMs);
-  const path = segments
-    .map((segment) =>
-      segment
-        .map((point, index) =>
-          index === 0
-            ? `M${x(point.timestamp)},${y(point.value!)}`
-            : boolean
-              ? `H${x(point.timestamp)}V${y(point.value!)}`
-              : `L${x(point.timestamp)},${y(point.value!)}`,
-        )
-        .join(" "),
-    )
-    .join(" ");
-  const point =
-    inspected === undefined
-      ? points.at(-1)
-      : points.find((point) => point.timestamp === inspected);
-  const latest = points.at(-1);
-  const values = points.flatMap((p) => (p.value === null ? [] : [p.value]));
+  const renderedSeries = series.map((item) => {
+    const segments = traceSegments(item.points, gapMs);
+    const path = segments
+      .map((segment) =>
+        segment
+          .map((point, index) =>
+            index === 0
+              ? `M${x(point.timestamp)},${y(point.value!)}`
+              : boolean
+                ? `H${x(point.timestamp)}V${y(point.value!)}`
+                : `L${x(point.timestamp)},${y(point.value!)}`,
+          )
+          .join(" "),
+      )
+      .join(" ");
+    return { ...item, segments, path };
+  });
+  const nearestPoint = (points: SignalPoint[]) => {
+    if (!points.length) return undefined;
+    if (inspected === undefined) return points.at(-1);
+    const exact = points.find((point) => point.timestamp === inspected);
+    return exact ?? points[nearestIndex(points, inspected)];
+  };
+  const activeSeries = renderedSeries.map((item) => ({
+    ...item,
+    point: nearestPoint(item.points),
+    latest: item.points.at(-1),
+  }));
+  const single = activeSeries[0];
+  const configured = [...new Set(series.map((item) => item.configured))].join(
+    " / ",
+  );
+  const values = allPoints.flatMap((point) =>
+    point.value === null ? [] : [point.value],
+  );
   const plotLabel = `${signal.name} ${boolean ? "布尔阶梯图" : "实际值时序图"}`;
+  const title =
+    activeSeries.length > 1
+      ? `${plotLabel}；${activeSeries
+          .map(
+            (item) =>
+              `${item.name} 最近实际值 ${item.latest?.display ?? "尚无数据"}`,
+          )
+          .join("，")}`
+      : `${plotLabel}；最近实际值 ${single?.latest?.display ?? "尚无数据"}`;
   return (
     <figure className={`signal-plot ${boolean ? "boolean-plot" : ""}`}>
       <figcaption>
@@ -548,10 +853,25 @@ function SignalPlot({
             </small>
           )}
         </div>
-        <div className="trace-latest">
-          <small>最近实际值</small>
-          <b>{latest?.display ?? "—"}</b>
-        </div>
+        {multi ? (
+          <div className="trace-latest trace-latest-multi">
+            <small>{`最近实际值 · ${series.length} 个目标`}</small>
+            <div className="trace-latest-list">
+              {activeSeries.map((item) => (
+                <span key={item.id}>
+                  <i style={{ background: item.color }} />
+                  {item.name}
+                  <b>{item.latest?.display ?? "—"}</b>
+                </span>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="trace-latest">
+            <small>最近实际值</small>
+            <b>{single?.latest?.display ?? "—"}</b>
+          </div>
+        )}
       </figcaption>
       <div
         className="trace-plot-area"
@@ -565,7 +885,9 @@ function SignalPlot({
           className="signal-plot-svg"
           viewBox={`0 0 ${width} 194`}
           role="img"
-          aria-label={plotLabel}
+          aria-label={
+            multi ? `${plotLabel}，叠加 ${series.length} 个目标` : plotLabel
+          }
           onPointerMove={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
             const matrix = e.currentTarget.getScreenCTM();
@@ -595,7 +917,7 @@ function SignalPlot({
             );
           }}
         >
-          <title>{`${plotLabel}；最近实际值 ${latest?.display ?? "尚无数据"}`}</title>
+          <title>{title}</title>
           {[domain.max, domain.min / 2 + domain.max / 2, domain.min].map(
             (tick, index) => (
               <g key={index}>
@@ -627,34 +949,52 @@ function SignalPlot({
                 y2={y(baseline)}
               />
             )}
-          <path className="trace-value-line" d={path} />
-          {segments
-            .filter((s) => s.length === 1)
-            .map((s) => (
-              <circle
-                className="trace-value-dot"
-                key={s[0].timestamp}
-                cx={x(s[0].timestamp)}
-                cy={y(s[0].value!)}
-                r="3"
+          {renderedSeries.map((item) => (
+            <g key={item.id}>
+              <path
+                className="trace-value-line"
+                style={multi ? { stroke: item.color } : undefined}
+                d={item.path}
               />
-            ))}
-          {point && point.value !== null && (
-            <g>
+              {item.segments
+                .filter((segment) => segment.length === 1)
+                .map((segment) => (
+                  <circle
+                    className="trace-value-dot"
+                    key={segment[0].timestamp}
+                    cx={x(segment[0].timestamp)}
+                    cy={y(segment[0].value!)}
+                    r="3"
+                    style={multi ? { fill: item.color } : undefined}
+                  />
+                ))}
+            </g>
+          ))}
+          {inspected !== undefined &&
+            activeSeries.some(
+              (item) => item.point && item.point.value !== null,
+            ) && (
               <line
                 className="trace-cursor-line"
-                x1={x(point.timestamp)}
-                x2={x(point.timestamp)}
+                x1={x(inspected)}
+                x2={x(inspected)}
                 y1={top}
                 y2={bottom}
               />
-              <circle
-                className="trace-cursor-dot"
-                cx={x(point.timestamp)}
-                cy={y(point.value)}
-                r="4"
-              />
-            </g>
+            )}
+          {activeSeries.map(
+            (item) =>
+              item.point &&
+              item.point.value !== null && (
+                <circle
+                  key={item.id}
+                  className="trace-cursor-dot"
+                  cx={x(item.point.timestamp)}
+                  cy={y(item.point.value)}
+                  r="4"
+                  style={multi ? { stroke: item.color } : undefined}
+                />
+              ),
           )}
           <text className="trace-axis" x={left} y="186">
             −{number((end - start) / 1000)} 秒
@@ -677,34 +1017,66 @@ function SignalPlot({
               y="92"
               textAnchor="middle"
             >
-              {points.length
+              {allPoints.length
                 ? "暂无可绘制数值，请查看采样明细"
                 : "等待实际发送"}
             </text>
           )}
         </svg>
-        {hover && point && (
+        {hover && activeSeries.some((item) => item.point) && (
           <div
-            className="trace-hover-tooltip"
+            className={`trace-hover-tooltip${multi ? " multi" : ""}`}
             role="tooltip"
             style={{
-              left: Math.max(8, Math.min(hover.x + 12, hover.width - 188)),
-              top: Math.max(4, hover.y - 88),
+              left: Math.max(
+                8,
+                Math.min(hover.x + 12, hover.width - (multi ? 244 : 188)),
+              ),
+              top: Math.max(4, hover.y - (multi ? 118 : 88)),
             }}
           >
-            <strong>{signal.name}</strong>
-            <time>{time(point.timestamp)}</time>
-            <span>
-              采样值 <b>{point.display}</b>
-            </span>
+            {multi ? (
+              <>
+                <strong>{signal.name}</strong>
+                <time>{inspected === undefined ? "—" : time(inspected)}</time>
+                {activeSeries.map((item) => (
+                  <span className="trace-tooltip-series" key={item.id}>
+                    <i style={{ background: item.color }} />
+                    {item.name} <b>{item.point?.display ?? "—"}</b>
+                  </span>
+                ))}
+              </>
+            ) : (
+              <>
+                <strong>{signal.name}</strong>
+                <time>
+                  {single?.point ? time(single.point.timestamp) : "—"}
+                </time>
+                <span>
+                  采样值 <b>{single?.point?.display ?? "—"}</b>
+                </span>
+              </>
+            )}
           </div>
         )}
       </div>
       <div className="trace-value-info">
-        <span>
-          <i className="trace-solid" />
-          采样值 <b>{point?.display ?? "—"}</b>
-        </span>
+        {multi ? (
+          activeSeries.map((item) => (
+            <span key={item.id}>
+              <i
+                className="trace-solid"
+                style={{ borderTopColor: item.color }}
+              />
+              {item.name} <b>{item.point?.display ?? "—"}</b>
+            </span>
+          ))
+        ) : (
+          <span>
+            <i className="trace-solid" />
+            采样值 <b>{single?.point?.display ?? "—"}</b>
+          </span>
+        )}
         <span>
           <i className="trace-dashed" />
           默认 <b>{signal.defaultValue}</b>
@@ -714,7 +1086,7 @@ function SignalPlot({
         </span>
       </div>
       <div className="trace-range">
-        <span>{point ? time(point.timestamp) : "尚无采样"}</span>
+        <span>{single?.point ? time(single.point.timestamp) : "尚无采样"}</span>
         <span>
           {values.length
             ? `最小 ${number(Math.min(...values))} · 最大 ${number(Math.max(...values))}`

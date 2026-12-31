@@ -8,6 +8,7 @@
   font-synthesis: none;
 }
 .project-console {
+  --console-section-gap: 16px;
   padding-bottom: 32px;
 }
 .case-frame {
@@ -45,7 +46,7 @@
 }
 .console-toolbar {
   justify-content: space-between;
-  margin-bottom: 18px;
+  margin-bottom: var(--console-section-gap);
 }
 .console-toolbar > label {
   display: flex;
@@ -294,7 +295,7 @@
 }
 .console-cases,
 .console-values {
-  margin-bottom: 16px;
+  margin-bottom: var(--console-section-gap);
   overflow: hidden;
 }
 .console-cases .panel-heading,
@@ -507,7 +508,7 @@
   margin-top: 18px;
 }
 .case-detail-heading {
-  margin: 8px 0 18px;
+  margin: 8px 0 var(--console-section-gap);
 }
 .case-detail-heading > div {
   flex: 1;
@@ -525,7 +526,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
   gap: 16px;
-  margin-bottom: 16px;
+  margin-bottom: var(--console-section-gap);
 }
 .case-config,
 .case-run-summary {

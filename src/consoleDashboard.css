@@ -1,5 +1,5 @@
 .console-dashboard {
-  margin-bottom: 24px;
+  margin-bottom: var(--console-section-gap, 16px);
 }
 .dashboard-totals {
   display: grid;

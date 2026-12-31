@@ -289,7 +289,7 @@ summary:focus-visible {
   scroll-margin-top: 80px;
 }
 .console-diagnostics {
-  margin: 20px 0;
+  margin: var(--console-section-gap, 16px) 0;
   border-top: 1px solid var(--border);
 }
 .console-diagnostics > summary {
@@ -315,7 +315,7 @@ summary:focus-visible {
   padding-left: 0;
 }
 .console-view-overview .case-signal-charts {
-  margin-bottom: 24px;
+  margin-bottom: var(--console-section-gap, 16px);
 }
 .console-view-overview .signal-charts-heading h2 {
   font-size: 16px;
@@ -447,6 +447,7 @@ summary:focus-visible {
 }
 .json-message-log {
   min-width: 0;
+  margin-bottom: var(--console-section-gap, 16px);
 }
 .json-message-log > summary {
   list-style: none;

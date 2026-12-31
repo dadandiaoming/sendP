@@ -622,7 +622,7 @@ export default function ProjectConsole({
                       </p>
                     )}
                     <p className="trace-case-help">
-                      启停操作作用于此用例的全部发送地址；下方“观察地址”只切换曲线数据。
+                      启停操作作用于此用例的全部发送地址；下方“观察列车与地址”可多选，一起叠加对比实际信号曲线。
                     </p>
                   </>
                 }
