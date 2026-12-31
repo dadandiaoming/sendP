@@ -262,6 +262,7 @@ pub fn tool_definitions() -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "project": project_prop(),
+                    "vids": {"type":"array","minItems":1,"items":{"type":"string","minLength":1},"description":"多个 VID 精确匹配，返回 missingVids 列出项目中不存在的 VID，可与其他条件组合"},
                     "query": { "type": "string", "description": "关键字，匹配 key、ID、名称、描述、系统、类型等" },
                     "system": { "type": "string", "description": "按系统筛选，如 EDCU" },
                     "kind": { "type": "string", "description": "按类型筛选，如 UNSIGNED16、BOOLEAN1、point/field" },

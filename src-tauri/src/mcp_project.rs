@@ -326,6 +326,11 @@ mod tests {
         let result = run(&mut ws, "configure_packet", args.clone()).unwrap();
         assert_eq!(result["byteLength"], 5);
         assert!(result["fields"][0]["id"].is_string());
+        let lookup = json!({"project":"Demo","vids":["speed","speed","missing"],"limit":1});
+        let matches = crate::mcp_case::list_case_signals(&ws, object(&lookup).unwrap()).unwrap();
+        assert_eq!(matches["total"], 1);
+        assert_eq!(matches["missingVids"], json!(["missing"]));
+        assert_eq!(matches["signals"][0]["key"], "field:speed");
         let filter = json!({"project":"Demo","kind":"u16"});
         let signals = crate::mcp_case::list_case_signals(&ws, object(&filter).unwrap()).unwrap();
         assert_eq!(signals["total"], 1);

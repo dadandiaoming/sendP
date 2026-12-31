@@ -230,11 +230,33 @@ pub fn list_case_signals(workspace: &Value, args: &Map<String, Value>) -> Result
         .unwrap_or(100)
         .clamp(1, 1000) as usize;
     let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let mut requested = BTreeSet::new();
+    if let Some(input) = args.get("vids") {
+        let list = input
+            .as_array()
+            .filter(|v| !v.is_empty())
+            .ok_or("vids 必须是非空数组")?;
+        for vid in list {
+            requested.insert(
+                vid.as_str()
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .ok_or("VID 必须为非空字符串")?,
+            );
+        }
+    }
+    let mut missing = requested.clone();
     let filtered: Vec<&SignalDef> = context
         .catalog
         .signals
         .iter()
         .filter(|signal| {
+            if !requested.is_empty() {
+                if !requested.contains(signal.id.as_str()) {
+                    return false;
+                }
+                missing.remove(signal.id.as_str());
+            }
             if !system.is_empty() && !signal.system.to_lowercase().contains(&system) {
                 return false;
             }
@@ -271,6 +293,7 @@ pub fn list_case_signals(workspace: &Value, args: &Map<String, Value>) -> Result
             "name": project.get("name"),
             "templateId": project.get("templateId"),
         },
+        "missingVids": missing,
         "catalogMode": context.catalog.mode,
         "total": total,
         "offset": offset,
@@ -358,7 +381,11 @@ fn case_from_args(
             Value::Object(nested) => {
                 let mut merged = nested.clone();
                 for (key, value) in args {
-                    if key != "project" && key != "projectId" && key != "projectName" && key != "case" {
+                    if key != "project"
+                        && key != "projectId"
+                        && key != "projectName"
+                        && key != "case"
+                    {
                         merged.insert(key.clone(), value.clone());
                     }
                 }
@@ -377,7 +404,11 @@ fn case_from_args(
     };
     let existing = project.get("cases").and_then(Value::as_array);
     if existing
-        .map(|cases| cases.iter().any(|c| c.get("id").and_then(Value::as_str) == Some(&id)))
+        .map(|cases| {
+            cases
+                .iter()
+                .any(|c| c.get("id").and_then(Value::as_str) == Some(&id))
+        })
         .unwrap_or(false)
     {
         return Err(format!("用例 ID {id} 已存在。"));
@@ -395,7 +426,10 @@ fn case_from_args(
             .collect::<Result<_, _>>()?,
         Some(Value::Null) | None => match optional_string(args, "connectionId")? {
             Some(id) => vec![id],
-            None => default_connection_ids(project).into_iter().take(1).collect(),
+            None => default_connection_ids(project)
+                .into_iter()
+                .take(1)
+                .collect(),
         },
         _ => return Err("connectionIds 必须是字符串数组。".into()),
     };
@@ -484,7 +518,13 @@ fn update_case_at(
         .ok_or_else(|| "用例数据格式无效。".to_string())?;
     let nested: Option<&Map<String, Value>> = args
         .get(nested_key)
-        .or_else(|| if nested_key == "patch" { None } else { args.get("patch") })
+        .or_else(|| {
+            if nested_key == "patch" {
+                None
+            } else {
+                args.get("patch")
+            }
+        })
         .and_then(Value::as_object);
     let mut patch = Map::new();
     if let Some(obj) = nested {
@@ -505,7 +545,13 @@ fn update_case_at(
         .get("replaceSignals")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    for key in ["name", "connectionId", "connectionIds", "intervalMs", "count"] {
+    for key in [
+        "name",
+        "connectionId",
+        "connectionIds",
+        "intervalMs",
+        "count",
+    ] {
         if let Some(value) = patch.get(key) {
             if value.is_null() {
                 return Err(format!("{key} 不能为空。"));
@@ -524,7 +570,11 @@ fn update_case_at(
             map.insert("connectionId".into(), Value::String(first));
         }
     } else if patch.contains_key("connectionId") && !patch.contains_key("connectionIds") {
-        if let Some(id) = map.get("connectionId").and_then(Value::as_str).map(str::to_string) {
+        if let Some(id) = map
+            .get("connectionId")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        {
             map.insert("connectionIds".into(), json!([id]));
         }
     }
@@ -542,7 +592,13 @@ fn update_case_at(
             map.insert(key.into(), value.clone());
         }
     }
-    for key in ["trainNumber", "fleet", "schedule", "scenario", "generatorOffsetMinutes"] {
+    for key in [
+        "trainNumber",
+        "fleet",
+        "schedule",
+        "scenario",
+        "generatorOffsetMinutes",
+    ] {
         if let Some(value) = patch.get(key) {
             if value.is_null() {
                 map.remove(key);
@@ -588,14 +644,18 @@ pub fn set_case_signals(workspace: &mut Value, args: &Map<String, Value>) -> Res
         .get("signals")
         .ok_or_else(|| "缺少 signals 参数（对象：信号 key → 值，null 表示移除）。".to_string())?;
     if !signals.is_object() {
-        return Err("signals 必须是对象：信号 key → 值（字符串、数字或布尔值，null 表示移除）。".into());
+        return Err(
+            "signals 必须是对象：信号 key → 值（字符串、数字或布尔值，null 表示移除）。".into(),
+        );
     }
     let project_index = project_index(workspace, &project_ident)?;
     let project = &workspace["projects"][project_index];
     let case_index = find_case_index(project, &case_ident)?;
     let original = &project["cases"][case_index];
     if original.get("jsonText").is_some_and(|v| !v.is_null()) {
-        return Err("该用例处于 JSON 消息模式；请先用 update_case 删除 jsonText 后再设置信号。".into());
+        return Err(
+            "该用例处于 JSON 消息模式；请先用 update_case 删除 jsonText 后再设置信号。".into(),
+        );
     }
     // Validate key existence and value bounds up front for clear errors.
     let context = catalog_for_project(workspace, original_project(workspace, project_index))?;
@@ -605,10 +665,7 @@ pub fn set_case_signals(workspace: &mut Value, args: &Map<String, Value>) -> Res
         if let Some(value) = value {
             validate_signal_value(signal, value)?;
         }
-        if let Some(rule) = original
-            .get("generators")
-            .and_then(|g| g.get(key))
-        {
+        if let Some(rule) = original.get("generators").and_then(|g| g.get(key)) {
             let _ = rule;
         }
     }

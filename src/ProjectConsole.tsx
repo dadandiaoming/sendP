@@ -238,6 +238,15 @@ export default function ProjectConsole({
       ),
     [signals],
   );
+  const batchVids = useMemo(() => {
+    const parts = signalQuery
+      .trim()
+      .split(/[\s,，;；、]+/)
+      .filter(Boolean);
+    return parts.length > 1 && parts.every((id) => /^\d+$/.test(id))
+      ? new Set(parts)
+      : null;
+  }, [signalQuery]);
   const filteredSignals = useMemo(
     () =>
       signals.filter(
@@ -245,11 +254,13 @@ export default function ProjectConsole({
           (!system || s.system === system) &&
           (!signalKind || s.kind === signalKind) &&
           (!selectedOnly || (draft && Object.hasOwn(draft.signals, s.key))) &&
-          `${s.name} ${s.description}`
-            .toLowerCase()
-            .includes(signalQuery.toLowerCase()),
+          (batchVids
+            ? !!s.pma && batchVids.has(s.pma.id)
+            : `${s.name} ${s.description}`
+                .toLowerCase()
+                .includes(signalQuery.toLowerCase())),
       ),
-    [signals, system, signalKind, selectedOnly, draft, signalQuery],
+    [signals, system, signalKind, selectedOnly, draft, signalQuery, batchVids],
   );
   const signalKeys = new Set(signals.map((s) => s.key));
   const missingKeys = Object.keys(draft?.signals ?? {}).filter(
@@ -1709,7 +1720,24 @@ export default function ProjectConsole({
                   <div className="console-filters">
                     <Input
                       aria-label={tr("搜索用例信号")}
-                      placeholder={tr("搜索信号名称、VID 或字节偏移")}
+                      placeholder={tr("名称、偏移或多个 VID（逗号分隔）")}
+                      onPaste={(event) => {
+                        const pasted = event.clipboardData.getData("text");
+                        if (!/[\r\n\t]/.test(pasted)) return;
+                        const input = event.currentTarget;
+                        const normalized = pasted
+                          .trim()
+                          .replace(/[\r\n\t]+/g, ", ");
+                        event.preventDefault();
+                        setSignalQuery(
+                          input.value.slice(0, input.selectionStart ?? 0) +
+                            normalized +
+                            input.value.slice(
+                              input.selectionEnd ?? input.value.length,
+                            ),
+                        );
+                        setSignalPage(0);
+                      }}
                       value={signalQuery}
                       onChange={(e) => {
                         setSignalQuery(e.target.value);

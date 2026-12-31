@@ -638,6 +638,7 @@
   "有": "Found ",
   "个已选信号在当前模板中不存在。": " selected signals missing from this template.",
   "移除失效信号": "Remove invalid signals",
+  "名称、偏移或多个 VID（逗号分隔）": "Name, offset or comma-separated VIDs",
   "搜索用例信号": "Search case signals",
   "搜索信号名称、VID 或字节偏移": "Signal name, VID or byte offset",
   "用例信号类型": "Case signal type",
