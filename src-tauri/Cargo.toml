@@ -1,6 +1,6 @@
 [package]
 name = "sendp"
-version = "0.2.15"
+version = "0.2.16"
 description = "Custom packet construction and network debugging workbench"
 authors = ["SendP"]
 edition = "2021"
