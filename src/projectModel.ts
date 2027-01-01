@@ -24,6 +24,8 @@ import {
   signalValue,
 } from "./pma8tSignals";
 import type { Pma8tSignal } from "./pma8tSignals";
+import type { TestSuite } from "./testSuite";
+import { validateTestSuites } from "./testSuite";
 import type { CaseSchedule, FaultScenario, Fleet } from "./simulation";
 import {
   scenarioRules,
@@ -58,6 +60,7 @@ export type Project = {
   templateId: string;
   connectionIds: string[];
   cases: SendCase[];
+  suites?: TestSuite[];
   configured?: boolean;
   trainNumbers?: string[];
 };
@@ -810,5 +813,6 @@ export function validateProjects(value: unknown): asserts value is Project[] {
         throw new Error("用例发送地址列表无效。");
       validateSimulation(c as SendCase);
     }
+    validateTestSuites(p.suites, cases);
   }
 }

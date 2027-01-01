@@ -6,8 +6,11 @@ import ProjectSettings from "./ProjectSettings";
 import ProjectConsole from "./ProjectConsole";
 import NifiDecoder from "./NifiPacketInspector";
 import JsonMessageLog from "./JsonMessageLog";
+import SignalTableDiffPanel from "./SignalTableDiffPanel";
+import TestSuitePanel from "./TestSuitePanel";
 import { initialWorkspace } from "./types";
 import { newCase } from "./projectModel";
+import { newTestSuite } from "./testSuite";
 import { createProjectWorkspace, BLANK_TEMPLATE_ID } from "./projectWorkflow";
 
 const noop = () => {};
@@ -109,6 +112,7 @@ describe("project entry and two-area page rendering", () => {
       expect(html).not.toContain("NaN");
       if (view === "overview") {
         expect(html).toContain('aria-label="项目数据看板"');
+        expect(html).toContain('aria-label="通信地址实时监控"');
         expect(html).toContain("用例状态分布，共 1 个用例");
         expect(html).toContain("尚无发送记录");
         expect(html).toContain("等待实际采样");
@@ -226,5 +230,47 @@ describe("project entry and two-area page rendering", () => {
     expect(html).toContain("测试连接");
     expect(html).not.toContain('aria-label="发送封装"');
     expect(html).not.toContain("NaN");
+  });
+  it("renders SignalTableDiff and TestSuitePanel cleanly without NaN", () => {
+    const { workspace: ws, project } = fixture();
+    const template = ws.templates.find((t) => t.id === project.templateId)!;
+    project.suites = [newTestSuite(project)];
+
+    const diffHtml = renderToString(
+      <SignalTableDiffPanel
+        project={project}
+        template={template}
+        projectSignals={[]}
+        projectTable={undefined}
+      />,
+    );
+    expect(diffHtml).toContain("基准表（旧版 A）");
+    expect(diffHtml).toContain("目标表（新版 B）");
+    expect(diffHtml).toContain("导出 Excel 对比报告");
+    expect(diffHtml).not.toContain("NaN");
+
+    const suiteHtml = renderToString(
+      <TestSuitePanel
+        ws={ws}
+        setWs={noop}
+        project={project}
+        template={template}
+        catalogSignals={[]}
+        catalogTable={undefined}
+        suiteRuntime={{
+          runs: {},
+          start: async () => {},
+          stop: async () => {},
+          stopProjectSuites: async () => {},
+        }}
+        onOpenCases={noop}
+      />,
+    );
+    expect(suiteHtml).toContain("测试套件列表");
+    expect(suiteHtml).toContain("测试套件 1");
+    expect(suiteHtml).toContain("编排步骤");
+    expect(suiteHtml).toContain("执行进度与测试报告");
+    expect(suiteHtml).toContain("导出 Excel 报告");
+    expect(suiteHtml).not.toContain("NaN");
   });
 });

@@ -49,6 +49,31 @@ function signalIndex(definitions: CaseSignal[]) {
   }
   return index;
 }
+export type FrameRateSample = {
+  second: number;
+  tx: number;
+  rx: number;
+};
+const FRAME_RATE_SLOTS = 16;
+function recordFrameCount(
+  history: (FrameRateSample | undefined)[],
+  timestamp: number,
+  kind: "tx" | "rx",
+) {
+  const second = Math.floor(timestamp / 1000);
+  const slot = second % FRAME_RATE_SLOTS;
+  const cur = history[slot];
+  if (cur && cur.second > second) return;
+  if (cur?.second !== second) {
+    history[slot] = {
+      second,
+      tx: kind === "tx" ? 1 : 0,
+      rx: kind === "rx" ? 1 : 0,
+    };
+  } else {
+    cur[kind] += 1;
+  }
+}
 export type CaseRun = {
   fleetTrain?: string;
   lastElapsedMs?: number;
@@ -71,10 +96,13 @@ export type CaseRun = {
   txBytes: number;
   rxBytes: number;
   errors: number;
+  reconnects?: number;
   lastBytes: number[];
   messages?: { kind: string; timestamp: number; text: string }[];
   payload?: Payload;
   lastTxAt?: number;
+  lastRxAt?: number;
+  frameRates?: (FrameRateSample | undefined)[];
   message: string;
   events: Pick<NetworkEvent, "timestamp" | "kind" | "message" | "peer">[];
   traffic: TrafficHistory;
@@ -204,6 +232,13 @@ export class CaseRunner {
       run.txBytes = Math.max(run.txBytes, event.txBytes);
       run.rxBytes = Math.max(run.rxBytes, event.rxBytes);
       recordTraffic(run.traffic, event);
+      if (!run.frameRates) run.frameRates = [];
+      recordFrameCount(run.frameRates, event.timestamp, event.kind);
+      if (event.kind === "tx") {
+        run.lastTxAt = Math.max(run.lastTxAt ?? 0, event.timestamp);
+      } else {
+        run.lastRxAt = Math.max(run.lastRxAt ?? 0, event.timestamp);
+      }
       if (
         event.kind === "tx" &&
         (event.spans ||
@@ -239,7 +274,10 @@ export class CaseRunner {
         run.status = "running";
         run.message = event.message || "发送任务已启动。";
       }
-      if (event.kind === "reconnecting") run.message = "连接中断，正在重连。";
+      if (event.kind === "reconnecting") {
+        run.reconnects = (run.reconnects ?? 0) + 1;
+        run.message = "连接中断，正在重连。";
+      }
       if (event.kind === "waiting-reply") run.message = event.message;
       if (event.kind === "error") {
         run.errors++;
@@ -317,7 +355,9 @@ export class CaseRunner {
       txBytes: 0,
       rxBytes: 0,
       errors: 0,
+      reconnects: 0,
       lastBytes: [],
+      frameRates: [],
       payload: structuredClone(payload),
       message:
         timing.notBefore && timing.notBefore > Date.now()
@@ -392,7 +432,8 @@ export class CaseRunner {
         config: {
           ...run.connection,
           id: run.id,
-          ...(connection.protocol === "kafka" && connection.kafkaSecurityProtocol === "SASL_PLAINTEXT"
+          ...(connection.protocol === "kafka" &&
+          connection.kafkaSecurityProtocol === "SASL_PLAINTEXT"
             ? { kafkaPassword: kafkaPassword(connection) }
             : {}),
         },

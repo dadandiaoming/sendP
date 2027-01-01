@@ -36,7 +36,9 @@ import {
   Download,
   FileCode2,
   FolderOpen,
+  GitCompareArrows,
   Layers,
+  ListChecks,
   Network,
   PanelLeftClose,
   PanelLeftOpen,
@@ -95,8 +97,12 @@ import {
 import Pma8tSignalEditor from "./Pma8tSignalEditor";
 import { conductorColor, conductorTint } from "./conductor";
 import ProjectConsole from "./ProjectConsole";
-import { caseSignals } from "./projectModel";
+import SignalTableDiffPanel from "./SignalTableDiffPanel";
+import TestSuitePanel from "./TestSuitePanel";
+import { caseConnectionIds, caseSignals } from "./projectModel";
 import type { Project } from "./projectModel";
+import { isSuiteActive } from "./testSuite";
+import { useTestSuiteRuntime } from "./useTestSuiteRuntime";
 import ProjectPicker from "./ProjectPicker";
 import ProjectSettings from "./ProjectSettings";
 import {
@@ -124,6 +130,28 @@ const pages = {
     get description() {
       return tr(
         "结合项目全量表，批量查询 PCAP、ZIP 或原始文件中的 VID、报文时间和十六进制位置。",
+      );
+    },
+  },
+  diff: {
+    icon: GitCompareArrows,
+    get label() {
+      return tr("全量表对比");
+    },
+    get description() {
+      return tr(
+        "对比两个版本的 Excel 全量表或当前项目点表，识别偏移、类型、默认值变更与受影响用例。",
+      );
+    },
+  },
+  suites: {
+    icon: ListChecks,
+    get label() {
+      return tr("测试套件");
+    },
+    get description() {
+      return tr(
+        "串行或并行编排多个发送用例，自动按步骤执行回归并导出测试报告。",
       );
     },
   },
@@ -380,6 +408,7 @@ export default function App() {
       event,
     );
   });
+  const suiteRuntime = useTestSuiteRuntime(runtime);
   const caseConnections = new Set(
     Object.values(runtime.runs)
       .filter(isCaseActive)
@@ -392,9 +421,25 @@ export default function App() {
   for (const plan of Object.values(runtime.schedules)) {
     for (const id of plan.connectionIds) caseConnections.add(id);
   }
+  for (const suiteRun of Object.values(suiteRuntime.runs)) {
+    if (!isSuiteActive(suiteRun)) continue;
+    const suiteProject = ws.projects?.find((p) => p.id === suiteRun.projectId);
+    const suiteDef = suiteProject?.suites?.find(
+      (s) => s.id === suiteRun.suiteId,
+    );
+    if (!suiteProject || !suiteDef) continue;
+    for (const step of suiteDef.steps) {
+      if (!step.enabled) continue;
+      const item = suiteProject.cases.find((c) => c.id === step.caseId);
+      if (item) {
+        for (const id of caseConnectionIds(item)) caseConnections.add(id);
+      }
+    }
+  }
   const hasTasks =
     Object.values(runtime.runs).some(isCaseActive) ||
-    Object.keys(runtime.schedules).length > 0;
+    Object.keys(runtime.schedules).length > 0 ||
+    Object.values(suiteRuntime.runs).some(isSuiteActive);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const activeProject = ws.projects?.find((p) => p.id === activeProjectId);
   const [page, setPageState] = useState<keyof typeof pages>("project");
@@ -411,29 +456,29 @@ export default function App() {
   const [toolsArea, setToolsArea] = useState<"configuration" | "sending">(
     "configuration",
   );
-  const area =
-    page === "tools" || page === "nifi"
-      ? toolsArea
-      : configurationPages.includes(page)
-        ? "configuration"
-        : "sending";
+  const isSharedToolPage = (p: keyof typeof pages) =>
+    p === "tools" || p === "nifi" || p === "diff";
+  const area = isSharedToolPage(page)
+    ? toolsArea
+    : configurationPages.includes(page)
+      ? "configuration"
+      : "sending";
   function setPage(next: keyof typeof pages, preserveMode = false) {
     ++projectEpoch.current;
     transition(
       () => {
-        if (next === "tools" || next === "nifi") setToolsArea(area);
+        if (isSharedToolPage(next)) setToolsArea(area);
         setPageState(next);
         if (next === "workbench" && !preserveMode) setMode("builder");
       },
       sceneIntent(
         { area: activeProject ? area : "picker", page },
         {
-          area:
-            next === "tools" || next === "nifi"
-              ? area
-              : configurationPages.includes(next)
-                ? "configuration"
-                : "sending",
+          area: isSharedToolPage(next)
+            ? area
+            : configurationPages.includes(next)
+              ? "configuration"
+              : "sending",
           page: next,
         },
       ),
@@ -977,6 +1022,9 @@ export default function App() {
       ) ||
       Object.entries(runtime.runs).some(
         ([key, run]) => key.startsWith(`${project.id}/`) && isCaseActive(run),
+      ) ||
+      Object.values(suiteRuntime.runs).some(
+        (run) => run.projectId === project.id && isSuiteActive(run),
       )
     );
   }
@@ -1080,13 +1128,24 @@ export default function App() {
   }
   const menuIds = (
     area === "configuration"
-      ? ["project", "connections", "workbench", "review", "nifi", "tools"]
-      : ["console", "cases", "history", "nifi", "tools"]
+      ? [
+          "project",
+          "connections",
+          "workbench",
+          "review",
+          "diff",
+          "nifi",
+          "tools",
+        ]
+      : ["console", "cases", "suites", "history", "diff", "nifi", "tools"]
   ) as (keyof typeof pages)[];
   const readiness = activeProject ? projectReadiness(ws, activeProject) : null;
   const projectActiveRuns = Object.entries(runtime.runs).filter(
     ([key, run]) =>
       key.startsWith(`${activeProject?.id}/`) && isCaseActive(run),
+  );
+  const projectActiveSuites = Object.values(suiteRuntime.runs).filter(
+    (run) => run.projectId === activeProject?.id && isSuiteActive(run),
   );
   const projectPlans = Object.keys(runtime.schedules).filter((key) =>
     key.startsWith(`${activeProject?.id}/`),
@@ -1278,20 +1337,25 @@ export default function App() {
           {area === "sending" && (
             <div className="rail-live-summary">
               <span
-                className={`status-dot ${projectActiveRuns.length ? "live" : ""}`}
+                className={`status-dot ${projectActiveRuns.length || projectActiveSuites.length ? "live" : ""}`}
               />
               <strong>
-                {projectActiveRuns.length} {tr("个用例执行中")}
+                {projectActiveSuites.length
+                  ? `${projectActiveSuites.length} ${tr("个套件")} · ${projectActiveRuns.length} ${tr("个用例执行中")}`
+                  : `${projectActiveRuns.length} ${tr("个用例执行中")}`}
               </strong>
               <p>
                 {projectPlans.length
                   ? `${projectPlans.length}${tr(" 个定时已启用，退出后取消。")}`
                   : tr("任务在切换页面后持续运行。")}
               </p>
-              {projectTasks.size > 0 && (
+              {(projectTasks.size > 0 || projectActiveSuites.length > 0) && (
                 <button
                   className="danger-outline"
                   onClick={() => {
+                    if (activeProject) {
+                      void suiteRuntime.stopProjectSuites(activeProject.id);
+                    }
                     for (const key of projectTasks) void runtime.stop(key);
                   }}
                 >
@@ -1354,7 +1418,7 @@ export default function App() {
               </button>
             </div>
           )}
-          {!native && page !== "tools" && (
+          {!native && page !== "tools" && page !== "diff" && (
             <div className="browser-banner">
               {tr(
                 "浏览器预览模式：可配置项目与用例，实际网络发送请使用桌面应用。",
@@ -1367,7 +1431,8 @@ export default function App() {
                 <h1 tabIndex={-1}>{pages[page].label}</h1>
                 <p>{pages[page].description}</p>
               </div>
-              {page === "tools" ? null : area === "configuration" ? (
+              {page === "tools" || page === "diff" ? null : area ===
+                "configuration" ? (
                 <button
                   className="primary"
                   disabled={checkingProject}
@@ -1422,6 +1487,7 @@ export default function App() {
                   ws={ws}
                   setWs={setWs}
                   runtime={runtime}
+                  suiteLocked={projectActiveSuites.length > 0}
                   projectId={activeProject.id}
                   view={consoleView}
                   onViewChange={(view) =>
@@ -2640,6 +2706,30 @@ export default function App() {
                   </details>
                 </div>
               </section>
+            )}
+            {activeProject && page === "suites" && (
+              <TestSuitePanel
+                key={activeProject.id}
+                ws={ws}
+                setWs={setWs}
+                project={activeProject}
+                template={t}
+                catalogSignals={catalog.signals}
+                catalogTable={catalog.table}
+                suiteRuntime={suiteRuntime}
+                onOpenCases={() => setPage("cases")}
+              />
+            )}
+            {activeProject && (
+              <div hidden={page !== "diff"}>
+                <SignalTableDiffPanel
+                  key={activeProject.id}
+                  project={activeProject}
+                  template={t}
+                  projectSignals={catalog.signals}
+                  projectTable={catalog.table}
+                />
+              </div>
             )}
             {activeProject && (
               <div hidden={page !== "nifi"}>

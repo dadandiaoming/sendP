@@ -85,6 +85,7 @@ export function useCaseRuntime(
   }, [ready, next]);
   return {
     runs: runner.runs,
+    getRun: (key: string) => runner.runs[key],
     schedules,
     scheduleEvents: runner.scheduleEvents,
     arm: runner.arm.bind(runner),

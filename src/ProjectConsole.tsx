@@ -1,3 +1,4 @@
+import EndpointMonitor from "./EndpointMonitor";
 import FleetMonitor from "./FleetMonitor";
 import { translate as tr, locale } from "./language";
 import CaseSimulation, { scheduleStamp, trainLabel } from "./CaseSimulation";
@@ -61,7 +62,10 @@ import {
 type Props = {
   ws: Workspace;
   setWs: Dispatch<SetStateAction<Workspace>>;
-  runtime: ReturnType<typeof useCaseRuntime>;
+  runtime: Omit<ReturnType<typeof useCaseRuntime>, "getRun"> & {
+    getRun?: ReturnType<typeof useCaseRuntime>["getRun"];
+  };
+  suiteLocked?: boolean;
   editConnection: (id: string) => void;
   editTemplate: (id: string) => void;
   exportWorkspace: () => void;
@@ -91,6 +95,7 @@ export default function ProjectConsole({
   ws,
   setWs,
   runtime,
+  suiteLocked = false,
   editConnection,
   editTemplate,
   exportWorkspace,
@@ -511,7 +516,7 @@ export default function ProjectConsole({
       : "—";
   }
   function removeConfirmed() {
-    if (!deleteTarget) return;
+    if (!deleteTarget || suiteLocked) return;
     if (deleteTarget.caseId) {
       if (
         runtime.schedules[
@@ -525,6 +530,16 @@ export default function ProjectConsole({
       changeProject(deleteTarget.projectId, (p) => ({
         ...p,
         cases: p.cases.filter((c) => c.id !== deleteTarget.caseId),
+        ...(p.suites
+          ? {
+              suites: p.suites.map((suite) => ({
+                ...suite,
+                steps: suite.steps.filter(
+                  (step) => step.caseId !== deleteTarget.caseId,
+                ),
+              })),
+            }
+          : {}),
       }));
       setDetail(null);
       setDraft(null);
@@ -613,6 +628,22 @@ export default function ProjectConsole({
                   );
                 }}
                 errors={() => onViewChange("events")}
+              />
+              <EndpointMonitor
+                connections={ws.connections.filter((c) =>
+                  (project?.connectionIds ?? []).includes(c.id),
+                )}
+                rows={scoped}
+                now={runtime.now}
+                onEditConnection={editConnection}
+                onObserveCase={(key) => {
+                  setChartCaseKey(key);
+                  requestAnimationFrame(() =>
+                    document
+                      .querySelector(".case-signal-charts")
+                      ?.scrollIntoView({ block: "start" }),
+                  );
+                }}
               />
               <FleetMonitor
                 rows={scoped}

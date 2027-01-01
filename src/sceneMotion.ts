@@ -17,9 +17,21 @@ const pages: Record<string, string[]> = {
     "workbench",
     "review",
     "templates",
+    "diff",
+    "nifi",
     "tools",
   ],
-  sending: ["console", "cases", "values", "events", "history", "tools"],
+  sending: [
+    "console",
+    "cases",
+    "suites",
+    "values",
+    "events",
+    "history",
+    "diff",
+    "nifi",
+    "tools",
+  ],
 };
 export function sceneIntent(
   from: SceneLocation,

@@ -189,6 +189,252 @@
 .console-view-overview .case-signal-charts {
   scroll-margin-top: 80px;
 }
+.endpoint-monitor {
+  margin-bottom: var(--console-section-gap, 16px);
+  display: grid;
+  gap: 12px;
+}
+.endpoint-monitor-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+.endpoint-monitor-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.endpoint-monitor-title h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.endpoint-monitor-summary {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.endpoint-monitor-summary .is-danger {
+  color: var(--danger);
+  font-weight: 600;
+}
+.endpoint-monitor-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.endpoint-view-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  gap: 2px;
+}
+.endpoint-view-switch button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.endpoint-view-switch button:hover {
+  color: var(--ink);
+}
+.endpoint-view-switch button.is-active {
+  background: var(--bg);
+  color: var(--ink);
+  font-weight: 600;
+}
+.endpoint-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 14px;
+  align-items: stretch;
+}
+.endpoint-card {
+  padding: 15px 16px;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  align-content: start;
+}
+.endpoint-card.is-abnormal {
+  border-color: var(--danger);
+}
+.endpoint-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.endpoint-card-id {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.endpoint-card-name-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.endpoint-card-name-row strong {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.endpoint-proto-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.endpoint-address {
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.endpoint-head-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.endpoint-state-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--panel);
+  color: var(--muted);
+}
+.endpoint-state-badge.state-online {
+  background: var(--tx-bg);
+  color: var(--online);
+}
+.endpoint-state-badge.state-connecting,
+.endpoint-state-badge.state-scheduled {
+  background: var(--rx-bg);
+  color: var(--rx-ink);
+}
+.endpoint-state-badge.state-abnormal {
+  background: var(--error-bg);
+  color: var(--danger);
+}
+.endpoint-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+.endpoint-metric {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.endpoint-metric dt {
+  font-size: 11px;
+  color: var(--muted);
+}
+.endpoint-metric dd {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.endpoint-metric small {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.endpoint-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.endpoint-case-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+.endpoint-case-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  max-width: 180px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 11px;
+  cursor: pointer;
+}
+.endpoint-case-pill:hover {
+  background: var(--hover);
+}
+.endpoint-case-pill.is-live {
+  background: var(--tx-bg);
+  color: var(--online);
+  border-color: transparent;
+}
+.endpoint-case-pill span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.endpoint-message {
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.endpoint-message.is-danger {
+  color: var(--danger);
+}
 @media (max-width: 1250px) {
   .dashboard-charts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
