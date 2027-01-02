@@ -3,13 +3,102 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.2.25)"
+        required: true
+        type: string
+      consolidate_only:
+        description: "Consolidate existing draft releases for this tag without rebuilding"
+        required: false
+        default: false
+        type: boolean
 permissions:
   contents: write
 concurrency:
-  group: desktop-release-${{ github.ref }}
+  group: desktop-release-${{ github.event.inputs.tag || github.ref }}
   cancel-in-progress: false
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      release_id: ${{ steps.init.outputs.release_id }}
+      tag_name: ${{ steps.init.outputs.tag_name }}
+      version: ${{ steps.init.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare or consolidate single draft release
+        id: init
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REQUIRE_RELEASE_TAG: "1"
+          INPUT_TAG: ${{ inputs.tag }}
+          CONSOLIDATE_ONLY: ${{ inputs.consolidate_only }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG="${INPUT_TAG}"
+          else
+            node scripts/check-release-version.mjs
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          case "$TAG" in
+            v*) VERSION="${TAG#v}" ;;
+            *) echo "Tag must start with v (got: $TAG)"; exit 1 ;;
+          esac
+          echo "tag_name=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+          if [ "${CONSOLIDATE_ONLY}" = "true" ]; then
+            DRAFTS_JSON=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=30" --jq "[.[] | select(.draft == true and .tag_name == \"$TAG\") | .id]")
+            COUNT=$(node -p "JSON.parse(process.argv[1]).length" "$DRAFTS_JSON")
+            if [ "$COUNT" -eq 0 ]; then
+              echo "No draft releases found for $TAG"
+              exit 1
+            fi
+            PRIMARY_ID=$(node -p "JSON.parse(process.argv[1])[0]" "$DRAFTS_JSON")
+            EXTRA_IDS=$(node -p "JSON.parse(process.argv[1]).slice(1).join(' ')" "$DRAFTS_JSON")
+            UPLOAD_URL=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${PRIMARY_ID}" --jq '.upload_url' | sed 's/{?name,label}//')
+            mkdir -p "$RUNNER_TEMP/consolidate"
+
+            for EXTRA_ID in $EXTRA_IDS; do
+              EXTRA_JSON=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${EXTRA_ID}")
+              while IFS=$'\t' read -r AID ANAME ACTYPE; do
+                [ -z "$AID" ] && continue
+                echo "Consolidating $ANAME from draft $EXTRA_ID -> $PRIMARY_ID"
+                gh api -H "Accept: application/octet-stream" "repos/${GITHUB_REPOSITORY}/releases/assets/${AID}" < /dev/null > "$RUNNER_TEMP/consolidate/$ANAME"
+                EXISTING=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${PRIMARY_ID}" --jq ".assets[] | select(.name == \"$ANAME\") | .id" < /dev/null)
+                for EID in $EXISTING; do
+                  gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${EID}" < /dev/null
+                done
+                curl -fsSL -X POST \
+                  -H "Authorization: Bearer ${GH_TOKEN}" \
+                  -H "Content-Type: ${ACTYPE:-application/octet-stream}" \
+                  --data-binary @"$RUNNER_TEMP/consolidate/$ANAME" \
+                  "${UPLOAD_URL}?name=${ANAME}" >/dev/null
+              done < <(echo "$EXTRA_JSON" | jq -r '.assets[] | select(.name != "latest.json") | "\(.id)\t\(.name)\t\(.content_type)"')
+              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${EXTRA_ID}" < /dev/null
+            done
+            echo "release_id=$PRIMARY_ID" >> "$GITHUB_OUTPUT"
+          else
+            STALE_IDS=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=30" --jq ".[] | select(.draft == true and .tag_name == \"$TAG\") | .id")
+            for SID in $STALE_IDS; do
+              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${SID}"
+            done
+            PRIMARY_ID=$(gh api -X POST "repos/${GITHUB_REPOSITORY}/releases" \
+              -f tag_name="$TAG" \
+              -f name="SendP $TAG" \
+              -f body="macOS / Windows / Linux installers and signed updater artifacts." \
+              -F draft=true \
+              -F prerelease=false \
+              --jq '.id')
+            echo "release_id=$PRIMARY_ID" >> "$GITHUB_OUTPUT"
+          fi
+
   release:
+    needs: prepare
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.consolidate_only }}
     strategy:
       fail-fast: false
       matrix:
@@ -29,6 +118,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag_name }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -39,14 +130,12 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev libdbus-1-dev
       - run: npm ci
-      - name: Validate release version and signing key
+      - name: Validate signing key
         shell: bash
         env:
-          REQUIRE_RELEASE_TAG: "1"
           SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
           test -n "$SIGNING_KEY" || { echo 'Configure TAURI_SIGNING_PRIVATE_KEY in repository Actions secrets'; exit 1; }
-          node scripts/check-release-version.mjs
       - run: npm test
       - uses: tauri-apps/tauri-action@v0
         env:
@@ -55,11 +144,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPIMAGE_EXTRACT_AND_RUN: "1"
         with:
-          tagName: v__VERSION__
-          releaseName: SendP v__VERSION__
-          releaseBody: "macOS / Windows / Linux installers and signed updater artifacts."
-          releaseDraft: true
-          prerelease: false
+          releaseId: ${{ needs.prepare.outputs.release_id }}
+          uploadUpdaterJson: false
           args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
       - name: Verify macOS bundle and updater archive signatures
         if: runner.os == 'macOS'
@@ -79,17 +165,134 @@ jobs:
           test -n "$RESTORED"
           test -s "$RESTORED/Contents/_CodeSignature/CodeResources"
           codesign --verify --deep --strict --verbose=2 "$RESTORED"
+
   publish:
-    needs: release
+    needs: [prepare, release]
+    if: ${{ always() && needs.prepare.result == 'success' && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Publish only after every platform succeeds
+      - name: Generate unified latest.json from signatures and publish release
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+          TAG: ${{ needs.prepare.outputs.tag_name }}
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          VERSION=$(node -p "require('./package.json').version")
-          gh release view "v$VERSION" --json assets --jq '.assets[].name' | grep '^latest.json$'
-          gh release download "v$VERSION" --pattern latest.json --dir "$RUNNER_TEMP/updater"
-          node -e "const fs=require('fs');const x=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+'/updater/latest.json'));for(const key of ['darwin-aarch64','darwin-x86_64','windows-x86_64','linux-x86_64'])if(!x.platforms?.[key]?.signature||!x.platforms[key].url)throw Error('Missing signed update for '+key)"
-          gh release edit "v$VERSION" --draft=false --latest
+          set -euo pipefail
+          REL_JSON=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}")
+          UPLOAD_URL=$(echo "$REL_JSON" | jq -r '.upload_url' | sed 's/{?name,label}//')
+          SIG_DIR="$RUNNER_TEMP/sigs"
+          mkdir -p "$SIG_DIR"
+
+          while IFS=$'\t' read -r AID ANAME; do
+            [ -z "$AID" ] && continue
+            gh api -H "Accept: application/octet-stream" "repos/${GITHUB_REPOSITORY}/releases/assets/${AID}" < /dev/null > "$SIG_DIR/$ANAME"
+          done < <(echo "$REL_JSON" | jq -r '.assets[] | select(.name | endswith(".sig")) | "\(.id)\t\(.name)"')
+
+          echo "$REL_JSON" > "$SIG_DIR/release.json"
+
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const sigDir = process.env.RUNNER_TEMP + "/sigs";
+            const repo = process.env.GITHUB_REPOSITORY;
+            const tag = process.env.TAG;
+            const version = process.env.VERSION;
+            const rel = JSON.parse(fs.readFileSync(path.join(sigDir, "release.json"), "utf8"));
+            const assetNames = new Set((rel.assets || []).map((a) => a.name));
+
+            const requiredAssets = [
+              `SendP_${version}_aarch64.dmg`,
+              "SendP_aarch64.app.tar.gz",
+              "SendP_aarch64.app.tar.gz.sig",
+              `SendP_${version}_x64.dmg`,
+              "SendP_x64.app.tar.gz",
+              "SendP_x64.app.tar.gz.sig",
+              `SendP_${version}_x64-setup.exe`,
+              `SendP_${version}_x64-setup.exe.sig`,
+              `SendP_${version}_amd64.AppImage`,
+              `SendP_${version}_amd64.AppImage.sig`,
+              `SendP_${version}_amd64.deb`,
+              `SendP_${version}_amd64.deb.sig`,
+            ];
+            for (const req of requiredAssets) {
+              if (!assetNames.has(req)) {
+                throw new Error("Missing release asset: " + req);
+              }
+            }
+
+            const dl = (file) => `https://github.com/${repo}/releases/download/${tag}/${file}`;
+            const sig = (file) => fs.readFileSync(path.join(sigDir, file + ".sig"), "utf8").trimEnd() + "\n";
+
+            // Preserve exact raw signature content produced by Tauri signer
+            const rawSig = (file) => fs.readFileSync(path.join(sigDir, file + ".sig"), "utf8");
+
+            const latest = {
+              version,
+              notes: "macOS / Windows / Linux installers and signed updater artifacts.",
+              pub_date: new Date().toISOString(),
+              platforms: {
+                "darwin-aarch64": {
+                  signature: rawSig("SendP_aarch64.app.tar.gz"),
+                  url: dl("SendP_aarch64.app.tar.gz"),
+                },
+                "darwin-aarch64-app": {
+                  signature: rawSig("SendP_aarch64.app.tar.gz"),
+                  url: dl("SendP_aarch64.app.tar.gz"),
+                },
+                "darwin-x86_64": {
+                  signature: rawSig("SendP_x64.app.tar.gz"),
+                  url: dl("SendP_x64.app.tar.gz"),
+                },
+                "darwin-x86_64-app": {
+                  signature: rawSig("SendP_x64.app.tar.gz"),
+                  url: dl("SendP_x64.app.tar.gz"),
+                },
+                "windows-x86_64": {
+                  signature: rawSig(`SendP_${version}_x64-setup.exe`),
+                  url: dl(`SendP_${version}_x64-setup.exe`),
+                },
+                "windows-x86_64-nsis": {
+                  signature: rawSig(`SendP_${version}_x64-setup.exe`),
+                  url: dl(`SendP_${version}_x64-setup.exe`),
+                },
+                "linux-x86_64": {
+                  signature: rawSig(`SendP_${version}_amd64.AppImage`),
+                  url: dl(`SendP_${version}_amd64.AppImage`),
+                },
+                "linux-x86_64-appimage": {
+                  signature: rawSig(`SendP_${version}_amd64.AppImage`),
+                  url: dl(`SendP_${version}_amd64.AppImage`),
+                },
+                "linux-x86_64-deb": {
+                  signature: rawSig(`SendP_${version}_amd64.deb`),
+                  url: dl(`SendP_${version}_amd64.deb`),
+                },
+              },
+            };
+
+            for (const key of ["darwin-aarch64", "darwin-x86_64", "windows-x86_64", "linux-x86_64"]) {
+              if (!latest.platforms[key]?.signature || !latest.platforms[key]?.url) {
+                throw new Error("Missing signed update for " + key);
+              }
+            }
+
+            fs.writeFileSync(path.join(sigDir, "latest.json"), JSON.stringify(latest, null, 2));
+          '
+
+          OLD_LATEST_IDS=$(echo "$REL_JSON" | jq -r '.assets[] | select(.name == "latest.json") | .id')
+          for LID in $OLD_LATEST_IDS; do
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${LID}"
+          done
+
+          curl -fsSL -X POST \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Content-Type: application/json" \
+            --data-binary @"$SIG_DIR/latest.json" \
+            "${UPLOAD_URL}?name=latest.json" >/dev/null
+
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+            -F draft=false \
+            -f make_latest=true >/dev/null
+          echo "Published SendP ${TAG} successfully."
