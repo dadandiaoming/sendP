@@ -21,7 +21,7 @@ import ThemeControl from "./ThemeControl";
 import { useSendHistory } from "./useSendHistory";
 import SendHistoryPanel from "./SendHistoryPanel";
 import { originalHistoryBytes } from "./sendHistory";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
@@ -98,7 +98,6 @@ import Pma8tSignalEditor from "./Pma8tSignalEditor";
 import { conductorColor, conductorTint } from "./conductor";
 import ProjectConsole from "./ProjectConsole";
 import SignalTableDiffPanel from "./SignalTableDiffPanel";
-import TestSuitePanel from "./TestSuitePanel";
 import { caseConnectionIds, caseSignals } from "./projectModel";
 import type { Project } from "./projectModel";
 import { isSuiteActive } from "./testSuite";
@@ -120,6 +119,8 @@ import {
 import type { WorkspaceFile } from "./workspaceFile";
 import { sceneIntent } from "./sceneMotion";
 import { isCaseActive, useCaseRuntime } from "./useCaseRuntime";
+
+const TestSuitePanel = lazy(() => import("./TestSuitePanel"));
 
 const pages = {
   nifi: {
@@ -2708,17 +2709,25 @@ export default function App() {
               </section>
             )}
             {activeProject && page === "suites" && (
-              <TestSuitePanel
-                key={activeProject.id}
-                ws={ws}
-                setWs={setWs}
-                project={activeProject}
-                template={t}
-                catalogSignals={catalog.signals}
-                catalogTable={catalog.table}
-                suiteRuntime={suiteRuntime}
-                onOpenCases={() => setPage("cases")}
-              />
+              <Suspense
+                fallback={
+                  <p className="help-text suite-panel-empty" role="status">
+                    {tr("正在加载测试套件…")}
+                  </p>
+                }
+              >
+                <TestSuitePanel
+                  key={activeProject.id}
+                  ws={ws}
+                  setWs={setWs}
+                  project={activeProject}
+                  template={t}
+                  catalogSignals={catalog.signals}
+                  catalogTable={catalog.table}
+                  suiteRuntime={suiteRuntime}
+                  onOpenCases={() => setPage("cases")}
+                />
+              </Suspense>
             )}
             {activeProject && (
               <div hidden={page !== "diff"}>

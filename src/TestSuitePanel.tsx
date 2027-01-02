@@ -5,6 +5,7 @@ import {
   ArrowDown,
   ArrowUp,
   Copy,
+  Expand,
   FileJson,
   FileSpreadsheet,
   GitBranch,
@@ -138,6 +139,7 @@ export default function TestSuitePanel({
     () => suites[0]?.id ?? "",
   );
   const [viewMode, setViewMode] = useState<"canvas" | "table">("canvas");
+  const [canvasFullscreen, setCanvasFullscreen] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [exporting, setExporting] = useState(false);
@@ -475,17 +477,18 @@ export default function TestSuitePanel({
   const stages = selectedSuite ? groupSuiteStages(selectedSuite.steps) : [];
   const firstEnabledStepId = selectedSuite?.steps.find((s) => s.enabled)?.id;
   const liveRows = currentRun ? buildLiveResultRows(currentRun) : [];
+  const errorBanner = error && (
+    <div className="console-error" role="alert">
+      {error}
+      <Button variant="ghost" size="sm" onClick={() => setError("")}>
+        {tr("关闭")}
+      </Button>
+    </div>
+  );
 
   return (
     <div className="feature-page test-suite-page">
-      {error && (
-        <div className="console-error" role="alert">
-          {error}
-          <Button variant="ghost" size="sm" onClick={() => setError("")}>
-            {tr("关闭")}
-          </Button>
-        </div>
-      )}
+      {!canvasFullscreen && errorBanner}
       {notice && (
         <div className="notice" role="status">
           {notice}
@@ -739,12 +742,26 @@ export default function TestSuitePanel({
                         type="button"
                         className={viewMode === "table" ? "is-active" : ""}
                         aria-pressed={viewMode === "table"}
-                        onClick={() => setViewMode("table")}
+                        onClick={() => {
+                          setCanvasFullscreen(false);
+                          setViewMode("table");
+                        }}
                       >
                         <List size={13} />
                         {tr("表格视图")}
                       </button>
                     </div>
+                    {viewMode === "canvas" && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setCanvasFullscreen(true)}
+                      >
+                        <Expand size={14} />
+                        {tr("全屏画布")}
+                      </Button>
+                    )}
                     <Button
                       type="button"
                       size="sm"
@@ -765,7 +782,17 @@ export default function TestSuitePanel({
                     suite={selectedSuite}
                     cases={project.cases}
                     locked={suiteLocked}
+                    canStart={
+                      !projectSuiteActive &&
+                      selectedSuite.steps.some((s) => s.enabled)
+                    }
+                    fullscreen={canvasFullscreen}
+                    onFullscreenChange={setCanvasFullscreen}
+                    onStartSuite={() => void handleStart()}
+                    onStopSuite={() => void suiteRuntime.stop(selectedSuite.id)}
+                    onAddStep={addStep}
                     currentRun={currentRun}
+                    errorBanner={errorBanner}
                     onChangeSuite={updateSelectedSuite}
                     onError={setError}
                   />

@@ -1,4 +1,5 @@
 name: Release desktop apps
+run-name: SendP ${{ inputs.tag || github.ref_name }} desktop release
 on:
   push:
     tags: ["v*"]
@@ -27,6 +28,8 @@ jobs:
       version: ${{ steps.init.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
       - name: Prepare or consolidate single draft release
         id: init
         shell: bash
@@ -82,6 +85,17 @@ jobs:
             done
             echo "release_id=$PRIMARY_ID" >> "$GITHUB_OUTPUT"
           else
+            RELEASE_NOTES="macOS / Windows / Linux installers and signed updater artifacts."
+            NOTES_FILE="docs/releases/$TAG.md"
+            if [ -f "$NOTES_FILE" ]; then
+              RELEASE_NOTES=$(cat "$NOTES_FILE")
+            fi
+            {
+              echo "## SendP $TAG"
+              echo
+              printf '%s\n' "$RELEASE_NOTES"
+            } >> "$GITHUB_STEP_SUMMARY"
+
             STALE_IDS=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=30" --jq ".[] | select(.draft == true and .tag_name == \"$TAG\") | .id")
             for SID in $STALE_IDS; do
               gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${SID}"
@@ -89,7 +103,7 @@ jobs:
             PRIMARY_ID=$(gh api -X POST "repos/${GITHUB_REPOSITORY}/releases" \
               -f tag_name="$TAG" \
               -f name="SendP $TAG" \
-              -f body="macOS / Windows / Linux installers and signed updater artifacts." \
+              -f body="$RELEASE_NOTES" \
               -F draft=true \
               -F prerelease=false \
               --jq '.id')
@@ -230,7 +244,7 @@ jobs:
 
             const latest = {
               version,
-              notes: "macOS / Windows / Linux installers and signed updater artifacts.",
+              notes: rel.body?.trim() || "macOS / Windows / Linux installers and signed updater artifacts.",
               pub_date: new Date().toISOString(),
               platforms: {
                 "darwin-aarch64": {

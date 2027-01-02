@@ -16,8 +16,8 @@
 ## 发版
 
 1. 将 `package.json`、`package-lock.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 中应用版本同步提高（可通过 npm install --package-lock-only、cargo check 更新锁文件）。
-2. 提交并推送代码。
-3. 创建同版本标签，例如 `git tag v0.2.7`，然后 `git push origin v0.2.7`。也可在 Actions 手动运行 Release，必须选择版本标签。
+2. 在 `docs/releases/v<版本>.md` 编写更新说明，然后将说明与代码一起提交并推送。工作流会把说明写入 Actions 摘要、GitHub Release 和自动更新清单。
+3. 创建同版本标签，例如 `git tag v0.2.26`，然后 `git push origin v0.2.26`。也可在 Actions 手动运行 Release，并填写已有的版本标签。
 
 工作流生成 macOS Apple Silicon/Intel 的 DMG 和更新包、Windows x64 NSIS 安装包、Linux x64 deb/AppImage，以及签名和 `latest.json`。所有平台先上传到草稿 Release；全部构建成功且四个平台更新条目完整后才转为正式 Release，避免客户端拿到不完整更新。
 
