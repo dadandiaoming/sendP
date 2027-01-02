@@ -38,6 +38,7 @@ import {
 } from "./projectModel";
 import { connectionaddressSummary } from "./projectWorkflow";
 import type { CaseSignal, Project, SendCase } from "./projectModel";
+import { pruneSuiteEdges } from "./testSuite";
 import type { Pma8tSignal } from "./pma8tSignals";
 import { caseStatusNames, isCaseActive } from "./useCaseRuntime";
 import type { CaseRun, useCaseRuntime } from "./useCaseRuntime";
@@ -532,12 +533,16 @@ export default function ProjectConsole({
         cases: p.cases.filter((c) => c.id !== deleteTarget.caseId),
         ...(p.suites
           ? {
-              suites: p.suites.map((suite) => ({
-                ...suite,
-                steps: suite.steps.filter(
+              suites: p.suites.map((suite) => {
+                const nextSteps = suite.steps.filter(
                   (step) => step.caseId !== deleteTarget.caseId,
-                ),
-              })),
+                );
+                return {
+                  ...suite,
+                  steps: nextSteps,
+                  edges: pruneSuiteEdges(suite.edges, nextSteps),
+                };
+              }),
             }
           : {}),
       }));

@@ -9,9 +9,11 @@
   gap: 14px;
   min-width: 0;
 }
-.nifi-section .panel-heading {
-  padding: 0 0 12px;
-  margin: 0;
+.nifi-section > .panel-heading {
+  margin: -18px -18px 4px;
+  padding: 13px 18px;
+  min-height: 48px;
+  flex-wrap: wrap;
 }
 .nifi-section .panel-heading > div,
 .nifi-toolbar {
@@ -177,7 +179,9 @@
   .nifi-section {
     padding: 12px;
   }
-  .nifi-section .panel-heading {
+  .nifi-section > .panel-heading {
+    margin: -12px -12px 4px;
+    padding: 12px 14px;
     align-items: flex-start;
     gap: 8px;
     flex-wrap: wrap;
@@ -259,26 +263,22 @@
   }
 }
 
-.nifi-decoder .nifi-section .panel-heading {
-  min-height: 36px;
-  background: transparent;
-  padding: 0 0 10px;
-  border-bottom: 1px solid var(--border);
-}
-.nifi-section .panel-heading h2 {
+.nifi-section > .panel-heading h2 {
   margin: 0;
-  font-size: 16px;
-  font-weight: 650;
+  font-size: 13px;
+  font-weight: 600;
   color: var(--ink);
 }
-.nifi-section .panel-heading > div > svg {
-  color: var(--accent);
+.nifi-section > .panel-heading > div > svg {
+  color: var(--muted);
 }
 .nifi-table thead th {
-  padding: 8px 10px;
-  font-weight: 600;
+  padding: 11px 12px;
+  font-size: 11px;
+  font-weight: 550;
   background: var(--panel);
-  color: var(--ink);
+  color: var(--muted);
+  vertical-align: middle;
 }
 .nifi-readout {
   padding: 10px 12px;

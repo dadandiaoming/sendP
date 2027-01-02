@@ -5,6 +5,19 @@ import { isCaseActive } from "./caseRunner";
 import type { CaseRun } from "./caseRunner";
 import type { Connection, Template } from "./types";
 
+export const SUITE_START_NODE_ID = "__start__";
+
+export type SuiteCanvasPoint = {
+  x: number;
+  y: number;
+};
+
+export type SuiteCanvasEdge = {
+  id: string;
+  from: string;
+  to: string;
+};
+
 export type TestSuiteStep = {
   id: string;
   caseId: string;
@@ -13,6 +26,8 @@ export type TestSuiteStep = {
   durationMs?: number;
   delayAfterMs: number;
   note?: string;
+  x?: number;
+  y?: number;
 };
 
 export type TestSuite = {
@@ -22,6 +37,8 @@ export type TestSuite = {
   stopOnFailure: boolean;
   repeatCount: number;
   steps: TestSuiteStep[];
+  edges?: SuiteCanvasEdge[];
+  startPos?: SuiteCanvasPoint;
 };
 
 export type SuiteStage = {
@@ -95,15 +112,354 @@ export function newSuiteStep(item: SendCase): TestSuiteStep {
   };
 }
 
+export const SUITE_CANVAS_LAYOUT = {
+  startX: 36,
+  stageXStart: 224,
+  stageXGap: 276,
+  rowYStart: 64,
+  rowYGap: 148,
+  startWidth: 116,
+  startHeight: 54,
+  stepWidth: 224,
+  stepHeight: 118,
+} as const;
+
+export function suiteEdgeId(from: string, to: string): string {
+  return `${from}->${to}`;
+}
+
+export function pruneSuiteEdges(
+  edges: readonly SuiteCanvasEdge[] | undefined,
+  steps: readonly Pick<TestSuiteStep, "id">[],
+): SuiteCanvasEdge[] | undefined {
+  if (edges === undefined) return undefined;
+  const ids = new Set(steps.map((s) => s.id));
+  const seen = new Set<string>();
+  const next: SuiteCanvasEdge[] = [];
+  for (const edge of edges) {
+    if (!ids.has(edge.to)) continue;
+    if (edge.from !== SUITE_START_NODE_ID && !ids.has(edge.from)) continue;
+    if (edge.from === edge.to) continue;
+    const key = suiteEdgeId(edge.from, edge.to);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    next.push({ id: key, from: edge.from, to: edge.to });
+  }
+  return next;
+}
+
+export function deriveEdgesFromSteps(
+  steps: readonly TestSuiteStep[],
+): SuiteCanvasEdge[] {
+  if (!steps.length) return [];
+  const bands: TestSuiteStep[][] = [];
+  for (const step of steps) {
+    const prev = bands.at(-1);
+    if (prev && step.withPrevious) {
+      prev.push(step);
+    } else {
+      bands.push([step]);
+    }
+  }
+  const edges: SuiteCanvasEdge[] = [];
+  for (const first of bands[0]) {
+    edges.push({
+      id: suiteEdgeId(SUITE_START_NODE_ID, first.id),
+      from: SUITE_START_NODE_ID,
+      to: first.id,
+    });
+  }
+  for (let i = 0; i < bands.length - 1; i++) {
+    for (const fromStep of bands[i]) {
+      for (const toStep of bands[i + 1]) {
+        edges.push({
+          id: suiteEdgeId(fromStep.id, toStep.id),
+          from: fromStep.id,
+          to: toStep.id,
+        });
+      }
+    }
+  }
+  return edges;
+}
+
+export function wouldCreateSuiteCycle(
+  edges: readonly SuiteCanvasEdge[],
+  from: string,
+  to: string,
+): boolean {
+  if (to === SUITE_START_NODE_ID || from === to) return true;
+  if (from === SUITE_START_NODE_ID) return false;
+  const adj = new Map<string, string[]>();
+  for (const e of edges) {
+    if (e.from === SUITE_START_NODE_ID) continue;
+    const list = adj.get(e.from);
+    if (list) list.push(e.to);
+    else adj.set(e.from, [e.to]);
+  }
+  const visited = new Set<string>([to]);
+  const queue = [to];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (cur === from) return true;
+    for (const nxt of adj.get(cur) ?? []) {
+      if (!visited.has(nxt)) {
+        visited.add(nxt);
+        queue.push(nxt);
+      }
+    }
+  }
+  return false;
+}
+
+export function compileSuiteGraph(
+  steps: readonly TestSuiteStep[],
+  rawEdges: readonly SuiteCanvasEdge[],
+): {
+  steps: TestSuiteStep[];
+  edges: SuiteCanvasEdge[];
+  ranks: Map<string, number>;
+} {
+  const cleanEdges: SuiteCanvasEdge[] = [];
+  for (const edge of pruneSuiteEdges(rawEdges, steps) ?? []) {
+    if (!wouldCreateSuiteCycle(cleanEdges, edge.from, edge.to)) {
+      cleanEdges.push(edge);
+    }
+  }
+
+  if (!steps.length) {
+    return { steps: [], edges: [], ranks: new Map() };
+  }
+
+  const indexOrder = new Map(steps.map((s, idx) => [s.id, idx]));
+  const adj = new Map<string, string[]>();
+  const inDeg = new Map<string, number>();
+  const outDeg = new Map<string, number>();
+  const startLinked = new Set<string>();
+
+  for (const s of steps) {
+    adj.set(s.id, []);
+    inDeg.set(s.id, 0);
+    outDeg.set(s.id, 0);
+  }
+
+  for (const e of cleanEdges) {
+    if (e.from === SUITE_START_NODE_ID) {
+      startLinked.add(e.to);
+    } else {
+      adj.get(e.from)!.push(e.to);
+      inDeg.set(e.to, (inDeg.get(e.to) ?? 0) + 1);
+      outDeg.set(e.from, (outDeg.get(e.from) ?? 0) + 1);
+    }
+  }
+
+  const isIsolated = (id: string) =>
+    !startLinked.has(id) &&
+    (inDeg.get(id) ?? 0) === 0 &&
+    (outDeg.get(id) ?? 0) === 0;
+
+  const hasAnyWired = steps.some((s) => !isIsolated(s.id));
+  const ranks = new Map<string, number>();
+  const remainingIn = new Map(inDeg);
+  const queue: string[] = [];
+
+  for (const s of steps) {
+    if (hasAnyWired && isIsolated(s.id)) continue;
+    if ((remainingIn.get(s.id) ?? 0) === 0) {
+      ranks.set(s.id, 1);
+      queue.push(s.id);
+    }
+  }
+
+  while (queue.length > 0) {
+    const u = queue.shift()!;
+    const uRank = ranks.get(u) ?? 1;
+    for (const v of adj.get(u) ?? []) {
+      const nextRank = Math.max(ranks.get(v) ?? 1, uRank + 1);
+      ranks.set(v, nextRank);
+      const rem = (remainingIn.get(v) ?? 1) - 1;
+      remainingIn.set(v, rem);
+      if (rem <= 0) queue.push(v);
+    }
+  }
+
+  let maxWiredRank = 0;
+  for (const r of ranks.values()) {
+    if (r > maxWiredRank) maxWiredRank = r;
+  }
+
+  const isolatedSteps = steps
+    .filter((s) => !ranks.has(s.id))
+    .sort((a, b) => {
+      const ax = a.x ?? Number.MAX_SAFE_INTEGER;
+      const bx = b.x ?? Number.MAX_SAFE_INTEGER;
+      if (ax !== bx) return ax - bx;
+      const ay = a.y ?? 0;
+      const by = b.y ?? 0;
+      if (ay !== by) return ay - by;
+      return (indexOrder.get(a.id) ?? 0) - (indexOrder.get(b.id) ?? 0);
+    });
+
+  for (const iso of isolatedSteps) {
+    maxWiredRank += 1;
+    ranks.set(iso.id, maxWiredRank);
+  }
+
+  const byRank = new Map<number, TestSuiteStep[]>();
+  for (const s of steps) {
+    const r = ranks.get(s.id) ?? 1;
+    const group = byRank.get(r);
+    if (group) group.push(s);
+    else byRank.set(r, [s]);
+  }
+
+  const sortedRanks = [...byRank.keys()].sort((a, b) => a - b);
+  const compiledSteps: TestSuiteStep[] = [];
+  for (const r of sortedRanks) {
+    const group = byRank.get(r)!;
+    group.sort((a, b) => {
+      const ay =
+        a.y ??
+        SUITE_CANVAS_LAYOUT.rowYStart +
+          (indexOrder.get(a.id) ?? 0) * SUITE_CANVAS_LAYOUT.rowYGap;
+      const by =
+        b.y ??
+        SUITE_CANVAS_LAYOUT.rowYStart +
+          (indexOrder.get(b.id) ?? 0) * SUITE_CANVAS_LAYOUT.rowYGap;
+      if (ay !== by) return ay - by;
+      return (indexOrder.get(a.id) ?? 0) - (indexOrder.get(b.id) ?? 0);
+    });
+    let seenEnabled = false;
+    for (const step of group) {
+      if (step.enabled) {
+        compiledSteps.push({ ...step, withPrevious: seenEnabled });
+        seenEnabled = true;
+      } else {
+        compiledSteps.push({ ...step, withPrevious: seenEnabled });
+      }
+    }
+  }
+
+  return { steps: compiledSteps, edges: cleanEdges, ranks };
+}
+
+export function autoLayoutSuiteGraph(
+  suite: Pick<TestSuite, "steps" | "edges" | "startPos">,
+  forcePositions = false,
+): {
+  steps: TestSuiteStep[];
+  edges: SuiteCanvasEdge[];
+  startPos: SuiteCanvasPoint;
+} {
+  const pruned =
+    suite.edges !== undefined
+      ? (pruneSuiteEdges(suite.edges, suite.steps) ?? [])
+      : undefined;
+  const baseEdges =
+    pruned !== undefined &&
+    !(
+      pruned.length === 0 &&
+      (suite.edges?.length ?? 0) > 0 &&
+      suite.steps.length > 0
+    )
+      ? pruned
+      : deriveEdgesFromSteps(suite.steps);
+  const { steps, edges, ranks } = compileSuiteGraph(suite.steps, baseEdges);
+  if (!steps.length) {
+    return {
+      steps: [],
+      edges: [],
+      startPos:
+        !forcePositions && suite.startPos
+          ? suite.startPos
+          : { x: SUITE_CANVAS_LAYOUT.startX, y: 126 },
+    };
+  }
+
+  const byRank = new Map<number, TestSuiteStep[]>();
+  for (const s of steps) {
+    const r = ranks.get(s.id) ?? 1;
+    const list = byRank.get(r);
+    if (list) list.push(s);
+    else byRank.set(r, [s]);
+  }
+  const orderedRanks = [...byRank.keys()].sort((a, b) => a - b);
+  const maxRows = Math.max(1, ...[...byRank.values()].map((g) => g.length));
+  const totalHeight =
+    (maxRows - 1) * SUITE_CANVAS_LAYOUT.rowYGap +
+    SUITE_CANVAS_LAYOUT.stepHeight;
+  const spineCenterY = SUITE_CANVAS_LAYOUT.rowYStart + totalHeight / 2;
+
+  const positioned = new Map<string, SuiteCanvasPoint>();
+  orderedRanks.forEach((rankKey, colIdx) => {
+    const group = byRank.get(rankKey)!;
+    const groupHeight =
+      (group.length - 1) * SUITE_CANVAS_LAYOUT.rowYGap +
+      SUITE_CANVAS_LAYOUT.stepHeight;
+    const topY = Math.round(spineCenterY - groupHeight / 2);
+    const colX =
+      SUITE_CANVAS_LAYOUT.stageXStart + colIdx * SUITE_CANVAS_LAYOUT.stageXGap;
+    group.forEach((step, rowIdx) => {
+      positioned.set(step.id, {
+        x: colX,
+        y: topY + rowIdx * SUITE_CANVAS_LAYOUT.rowYGap,
+      });
+    });
+  });
+
+  const laidOutSteps = steps.map((step) => {
+    const fallback = positioned.get(step.id)!;
+    if (
+      !forcePositions &&
+      typeof step.x === "number" &&
+      Number.isFinite(step.x) &&
+      typeof step.y === "number" &&
+      Number.isFinite(step.y)
+    ) {
+      return step;
+    }
+    return { ...step, x: fallback.x, y: fallback.y };
+  });
+
+  const defaultStartPos: SuiteCanvasPoint = {
+    x: SUITE_CANVAS_LAYOUT.startX,
+    y: Math.round(spineCenterY - SUITE_CANVAS_LAYOUT.startHeight / 2),
+  };
+
+  return {
+    steps: laidOutSteps,
+    edges,
+    startPos:
+      !forcePositions &&
+      suite.startPos &&
+      Number.isFinite(suite.startPos.x) &&
+      Number.isFinite(suite.startPos.y)
+        ? suite.startPos
+        : defaultStartPos,
+  };
+}
+
+export function syncCanvasFromTableSteps(steps: readonly TestSuiteStep[]): {
+  steps: TestSuiteStep[];
+  edges: SuiteCanvasEdge[];
+  startPos: SuiteCanvasPoint;
+} {
+  const edges = deriveEdgesFromSteps(steps);
+  return autoLayoutSuiteGraph({ steps: [...steps], edges }, true);
+}
+
 export function newTestSuite(project: Project): TestSuite {
   const firstCase = project.cases[0];
+  const initialSteps = firstCase ? [newSuiteStep(firstCase)] : [];
+  const laidOut = syncCanvasFromTableSteps(initialSteps);
   return {
     id: crypto.randomUUID(),
     name: `测试套件 ${(project.suites?.length ?? 0) + 1}`,
     description: "",
     stopOnFailure: true,
     repeatCount: 1,
-    steps: firstCase ? [newSuiteStep(firstCase)] : [],
+    steps: laidOut.steps,
+    startPos: laidOut.startPos,
   };
 }
 
@@ -195,11 +551,53 @@ export function validateTestSuites(
             Number(step.durationMs) < 100 ||
             Number(step.durationMs) > 86400000)) ||
         (step.note !== undefined &&
-          (typeof step.note !== "string" || step.note.length > 500))
+          (typeof step.note !== "string" || step.note.length > 500)) ||
+        (step.x !== undefined &&
+          (typeof step.x !== "number" ||
+            !Number.isFinite(step.x) ||
+            Math.abs(step.x) > 100000)) ||
+        (step.y !== undefined &&
+          (typeof step.y !== "number" ||
+            !Number.isFinite(step.y) ||
+            Math.abs(step.y) > 100000))
       ) {
         throw new Error("测试套件步骤配置无效或引用的用例已不存在。");
       }
       stepIds.add(step.id);
+    }
+    if (s.startPos !== undefined) {
+      if (
+        !isObj(s.startPos) ||
+        typeof s.startPos.x !== "number" ||
+        !Number.isFinite(s.startPos.x) ||
+        Math.abs(s.startPos.x) > 100000 ||
+        typeof s.startPos.y !== "number" ||
+        !Number.isFinite(s.startPos.y) ||
+        Math.abs(s.startPos.y) > 100000
+      ) {
+        throw new Error("测试套件画布起点坐标无效。");
+      }
+    }
+    if (s.edges !== undefined) {
+      if (!Array.isArray(s.edges) || s.edges.length > 2000) {
+        throw new Error("测试套件画布连线配置无效。");
+      }
+      for (const edge of s.edges) {
+        if (
+          !isObj(edge) ||
+          typeof edge.id !== "string" ||
+          !edge.id ||
+          edge.id.length > 260 ||
+          typeof edge.from !== "string" ||
+          !edge.from ||
+          edge.from.length > 120 ||
+          typeof edge.to !== "string" ||
+          !edge.to ||
+          edge.to.length > 120
+        ) {
+          throw new Error("测试套件画布连线引用无效。");
+        }
+      }
     }
   }
 }

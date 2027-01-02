@@ -7,7 +7,9 @@ import {
   Copy,
   FileJson,
   FileSpreadsheet,
+  GitBranch,
   Layers,
+  List,
   ListChecks,
   Play,
   Plus,
@@ -19,15 +21,20 @@ import type { Pma8tSignal } from "./pma8tSignals";
 import type { PointTable } from "./pointTables";
 import { caseSignals } from "./projectModel";
 import type { Project, SendCase } from "./projectModel";
+import SuiteCanvasEditor from "./SuiteCanvasEditor";
 import type { Template, Workspace } from "./types";
 import {
+  compileSuiteGraph,
   groupSuiteStages,
   isCaseUnbounded,
   isSuiteActive,
   newSuiteStep,
   newTestSuite,
   stepStageNumbers,
+  SUITE_START_NODE_ID,
+  suiteEdgeId,
   suiteReportWorkbook,
+  syncCanvasFromTableSteps,
 } from "./testSuite";
 import type {
   SuiteRunState,
@@ -130,6 +137,7 @@ export default function TestSuitePanel({
   const [selectedId, setSelectedId] = useState<string>(
     () => suites[0]?.id ?? "",
   );
+  const [viewMode, setViewMode] = useState<"canvas" | "table">("canvas");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [exporting, setExporting] = useState(false);
@@ -194,14 +202,36 @@ export default function TestSuitePanel({
       setError(tr("每个项目最多保存 100 个测试套件。"));
       return;
     }
+    const idMap = new Map<string, string>();
+    const clonedSteps = source.steps.map((step) => {
+      const nextId = crypto.randomUUID();
+      idMap.set(step.id, nextId);
+      return {
+        ...structuredClone(step),
+        id: nextId,
+      };
+    });
+    const clonedEdges = source.edges
+      ?.map((edge) => {
+        const nextFrom =
+          edge.from === SUITE_START_NODE_ID
+            ? SUITE_START_NODE_ID
+            : idMap.get(edge.from);
+        const nextTo = idMap.get(edge.to);
+        if (!nextFrom || !nextTo) return null;
+        return {
+          id: suiteEdgeId(nextFrom, nextTo),
+          from: nextFrom,
+          to: nextTo,
+        };
+      })
+      .filter((e): e is NonNullable<typeof e> => e !== null);
     const copy: TestSuite = {
       ...structuredClone(source),
       id: crypto.randomUUID(),
       name: `${source.name} (${tr("副本")})`.slice(0, 120),
-      steps: source.steps.map((step) => ({
-        ...structuredClone(step),
-        id: crypto.randomUUID(),
-      })),
+      steps: clonedSteps,
+      ...(clonedEdges !== undefined ? { edges: clonedEdges } : {}),
     };
     updateProjectSuites((list) => [...list, copy]);
     setSelectedId(copy.id);
@@ -225,18 +255,40 @@ export default function TestSuitePanel({
       return;
     }
     const step = newSuiteStep(project.cases[0]);
-    updateSelectedSuite((s) => ({ ...s, steps: [...s.steps, step] }));
+    updateSelectedSuite((s) => {
+      const synced = syncCanvasFromTableSteps([...s.steps, step]);
+      return {
+        ...s,
+        steps: synced.steps,
+        edges: synced.edges,
+        startPos: s.startPos ?? synced.startPos,
+      };
+    });
     setError("");
   }
 
   function patchStep(
     stepId: string,
     updater: (step: TestSuiteStep) => TestSuiteStep,
+    resyncTopology = false,
   ) {
-    updateSelectedSuite((s) => ({
-      ...s,
-      steps: s.steps.map((st) => (st.id === stepId ? updater(st) : st)),
-    }));
+    updateSelectedSuite((s) => {
+      const mapped = s.steps.map((st) => (st.id === stepId ? updater(st) : st));
+      if (resyncTopology) {
+        const synced = syncCanvasFromTableSteps(mapped);
+        return {
+          ...s,
+          steps: synced.steps,
+          edges: synced.edges,
+          startPos: s.startPos ?? synced.startPos,
+        };
+      }
+      if (s.edges !== undefined) {
+        const compiled = compileSuiteGraph(mapped, s.edges);
+        return { ...s, steps: compiled.steps, edges: compiled.edges };
+      }
+      return { ...s, steps: mapped };
+    });
   }
 
   function moveStep(index: number, delta: -1 | 1) {
@@ -247,7 +299,13 @@ export default function TestSuitePanel({
       const next = [...s.steps];
       const [item] = next.splice(index, 1);
       next.splice(nextIndex, 0, item);
-      return { ...s, steps: next };
+      const synced = syncCanvasFromTableSteps(next);
+      return {
+        ...s,
+        steps: synced.steps,
+        edges: synced.edges,
+        startPos: s.startPos ?? synced.startPos,
+      };
     });
   }
 
@@ -265,15 +323,27 @@ export default function TestSuitePanel({
         withPrevious: false,
       };
       next.splice(index + 1, 0, cloned);
-      return { ...s, steps: next };
+      const synced = syncCanvasFromTableSteps(next);
+      return {
+        ...s,
+        steps: synced.steps,
+        edges: synced.edges,
+        startPos: s.startPos ?? synced.startPos,
+      };
     });
   }
 
   function removeStep(stepId: string) {
-    updateSelectedSuite((s) => ({
-      ...s,
-      steps: s.steps.filter((st) => st.id !== stepId),
-    }));
+    updateSelectedSuite((s) => {
+      const next = s.steps.filter((st) => st.id !== stepId);
+      const synced = syncCanvasFromTableSteps(next);
+      return {
+        ...s,
+        steps: synced.steps,
+        edges: synced.edges,
+        startPos: s.startPos ?? synced.startPos,
+      };
+    });
   }
 
   async function handleStart() {
@@ -427,10 +497,7 @@ export default function TestSuitePanel({
 
       <div className="suite-layout">
         <section className="panel suite-list-panel">
-          <div
-            className="panel-heading"
-            style={{ padding: "0 0 10px", margin: 0 }}
-          >
+          <div className="panel-heading">
             <div>
               <ListChecks size={17} />
               <h2>{tr("测试套件列表")}</h2>
@@ -446,43 +513,45 @@ export default function TestSuitePanel({
             </Button>
           </div>
 
-          {suites.length === 0 ? (
-            <p className="help-text">
-              {tr("尚无测试套件，点击上方「新建套件」编排多用例回归流程。")}
-            </p>
-          ) : (
-            suites.map((suite) => {
-              const run = suiteRuntime.runs[suite.id];
-              const enabledSteps = suite.steps.filter((s) => s.enabled);
-              const suiteStages = groupSuiteStages(suite.steps);
-              return (
-                <button
-                  key={suite.id}
-                  type="button"
-                  className={`suite-card ${selectedSuite?.id === suite.id ? "is-selected" : ""}`}
-                  onClick={() => setSelectedId(suite.id)}
-                >
-                  <div className="suite-card-main">
-                    <strong>{suite.name || tr("未命名套件")}</strong>
-                    <small>
-                      {enabledSteps.length} {tr("步")} · {suiteStages.length}{" "}
-                      {tr("阶段")} ·{" "}
-                      {suite.repeatCount === 0
-                        ? tr("持续循环")
-                        : `${suite.repeatCount} ${tr("轮")}`}
-                    </small>
-                  </div>
-                  {run && (
-                    <span
-                      className={`suite-status-tag ${suiteStatusClass(run.status)}`}
-                    >
-                      {suiteStatusLabel(run.status)}
-                    </span>
-                  )}
-                </button>
-              );
-            })
-          )}
+          <div className="suite-list-body">
+            {suites.length === 0 ? (
+              <p className="help-text">
+                {tr("尚无测试套件，点击上方「新建套件」编排多用例回归流程。")}
+              </p>
+            ) : (
+              suites.map((suite) => {
+                const run = suiteRuntime.runs[suite.id];
+                const enabledSteps = suite.steps.filter((s) => s.enabled);
+                const suiteStages = groupSuiteStages(suite.steps);
+                return (
+                  <button
+                    key={suite.id}
+                    type="button"
+                    className={`suite-card ${selectedSuite?.id === suite.id ? "is-selected" : ""}`}
+                    onClick={() => setSelectedId(suite.id)}
+                  >
+                    <div className="suite-card-main">
+                      <strong>{suite.name || tr("未命名套件")}</strong>
+                      <small>
+                        {enabledSteps.length} {tr("步")} · {suiteStages.length}{" "}
+                        {tr("阶段")} ·{" "}
+                        {suite.repeatCount === 0
+                          ? tr("持续循环")
+                          : `${suite.repeatCount} ${tr("轮")}`}
+                      </small>
+                    </div>
+                    {run && (
+                      <span
+                        className={`suite-status-tag ${suiteStatusClass(run.status)}`}
+                      >
+                        {suiteStatusLabel(run.status)}
+                      </span>
+                    )}
+                  </button>
+                );
+              })
+            )}
+          </div>
         </section>
 
         <div className="suite-main-stack">
@@ -640,46 +709,89 @@ export default function TestSuitePanel({
                 </div>
               </section>
 
-              <section className="panel feature-section">
+              <section className="panel suite-steps-panel">
                 <div className="panel-heading">
                   <div>
                     <Layers size={17} />
                     <h2>{tr("编排步骤")}</h2>
-                    <span className="help-text" style={{ marginLeft: 8 }}>
+                    <span className="subtle">
                       {stages.length} {tr("个执行阶段")} ·{" "}
                       {selectedSuite.steps.filter((s) => s.enabled).length} /{" "}
                       {selectedSuite.steps.length} {tr("步已启用")}
                     </span>
                   </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={suiteLocked || selectedSuite.steps.length >= 200}
-                    onClick={addStep}
-                  >
-                    <Plus size={14} />
-                    {tr("添加步骤")}
-                  </Button>
+                  <div className="row" style={{ flexWrap: "wrap", gap: 10 }}>
+                    <div
+                      className="suite-view-switch"
+                      role="group"
+                      aria-label={tr("编排视图模式")}
+                    >
+                      <button
+                        type="button"
+                        className={viewMode === "canvas" ? "is-active" : ""}
+                        aria-pressed={viewMode === "canvas"}
+                        onClick={() => setViewMode("canvas")}
+                      >
+                        <GitBranch size={13} />
+                        {tr("画布编排")}
+                      </button>
+                      <button
+                        type="button"
+                        className={viewMode === "table" ? "is-active" : ""}
+                        aria-pressed={viewMode === "table"}
+                        onClick={() => setViewMode("table")}
+                      >
+                        <List size={13} />
+                        {tr("表格视图")}
+                      </button>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={
+                        suiteLocked || selectedSuite.steps.length >= 200
+                      }
+                      onClick={addStep}
+                    >
+                      <Plus size={14} />
+                      {tr("添加步骤")}
+                    </Button>
+                  </div>
                 </div>
 
-                {selectedSuite.steps.length === 0 ? (
-                  <p className="help-text">
+                {viewMode === "canvas" ? (
+                  <SuiteCanvasEditor
+                    suite={selectedSuite}
+                    cases={project.cases}
+                    locked={suiteLocked}
+                    currentRun={currentRun}
+                    onChangeSuite={updateSelectedSuite}
+                    onError={setError}
+                  />
+                ) : selectedSuite.steps.length === 0 ? (
+                  <p className="help-text suite-panel-empty">
                     {tr("暂无步骤，请点击「添加步骤」将发送用例加入编排队列。")}
                   </p>
                 ) : (
-                  <div className="feature-table-wrap">
-                    <table className="feature-table">
+                  <div className="suite-table-scroll">
+                    <table className="feature-table suite-steps-table">
                       <thead>
                         <tr>
-                          <th>{tr("启用")}</th>
-                          <th>{tr("执行阶段")}</th>
+                          <th className="is-center suite-col-check">
+                            {tr("启用")}
+                          </th>
+                          <th className="is-center suite-col-stage">
+                            {tr("执行阶段")}
+                          </th>
                           <th>{tr("执行衔接")}</th>
                           <th>{tr("发送用例")}</th>
                           <th>{tr("单步限时 (ms)")}</th>
                           <th>{tr("步骤后等待 (ms)")}</th>
                           <th>{tr("步骤备注")}</th>
-                          <th>{tr("操作")}</th>
+                          <th className="is-center suite-col-actions">
+                            {tr("操作")}
+                          </th>
                         </tr>
                       </thead>
                       <tbody>
@@ -693,7 +805,7 @@ export default function TestSuitePanel({
                             step.enabled && step.id === firstEnabledStepId;
                           return (
                             <tr key={step.id}>
-                              <td>
+                              <td className="is-center">
                                 <input
                                   type="checkbox"
                                   aria-label={`${tr("启用步骤")} ${idx + 1}`}
@@ -707,7 +819,7 @@ export default function TestSuitePanel({
                                   }
                                 />
                               </td>
-                              <td>
+                              <td className="is-center">
                                 {stageInfo ? (
                                   <span
                                     className={`suite-stage-badge ${stageInfo.parallel ? "is-parallel" : ""}`}
@@ -723,7 +835,7 @@ export default function TestSuitePanel({
                                   </span>
                                 )}
                               </td>
-                              <td>
+                              <td className="suite-col-mode">
                                 <Select
                                   disabled={
                                     suiteLocked ||
@@ -736,10 +848,14 @@ export default function TestSuitePanel({
                                       : "serial"
                                   }
                                   onValueChange={(v) =>
-                                    patchStep(step.id, (st) => ({
-                                      ...st,
-                                      withPrevious: v === "parallel",
-                                    }))
+                                    patchStep(
+                                      step.id,
+                                      (st) => ({
+                                        ...st,
+                                        withPrevious: v === "parallel",
+                                      }),
+                                      true,
+                                    )
                                   }
                                 >
                                   <SelectTrigger
@@ -761,7 +877,7 @@ export default function TestSuitePanel({
                                   </SelectContent>
                                 </Select>
                               </td>
-                              <td>
+                              <td className="suite-col-case">
                                 <Select
                                   disabled={suiteLocked}
                                   value={step.caseId}
@@ -796,7 +912,7 @@ export default function TestSuitePanel({
                                   </SelectContent>
                                 </Select>
                               </td>
-                              <td>
+                              <td className="suite-col-number">
                                 <Input
                                   type="number"
                                   min={100}
@@ -807,7 +923,7 @@ export default function TestSuitePanel({
                                   placeholder={
                                     unbounded
                                       ? tr("必填，如 5000")
-                                      : tr("按次数自然结束")
+                                      : tr("按次数结束")
                                   }
                                   onChange={(e) => {
                                     const raw = e.target.value.trim();
@@ -831,7 +947,7 @@ export default function TestSuitePanel({
                                   }}
                                 />
                               </td>
-                              <td>
+                              <td className="suite-col-delay">
                                 <Input
                                   type="number"
                                   min={0}
@@ -853,7 +969,7 @@ export default function TestSuitePanel({
                                   }}
                                 />
                               </td>
-                              <td>
+                              <td className="suite-col-note">
                                 <Input
                                   disabled={suiteLocked}
                                   maxLength={500}
@@ -868,7 +984,7 @@ export default function TestSuitePanel({
                                   }
                                 />
                               </td>
-                              <td>
+                              <td className="is-center suite-col-actions">
                                 <div className="suite-step-controls">
                                   <Button
                                     type="button"
@@ -931,7 +1047,7 @@ export default function TestSuitePanel({
                 )}
               </section>
 
-              <section className="panel feature-section">
+              <section className="panel suite-report-panel">
                 <div className="panel-heading">
                   <div>
                     <ListChecks size={17} />
@@ -962,14 +1078,14 @@ export default function TestSuitePanel({
                 </div>
 
                 {!currentRun ? (
-                  <p className="help-text">
+                  <p className="help-text suite-panel-empty">
                     {tr(
                       "尚未运行此测试套件。配置好步骤后点击「启动套件」开始自动编排测试。",
                     )}
                   </p>
                 ) : (
                   <>
-                    <div className="suite-progress-bar">
+                    <div className="suite-progress-bar is-flush">
                       <div
                         className="row"
                         style={{ flexWrap: "wrap", gap: 10 }}
@@ -1016,14 +1132,14 @@ export default function TestSuitePanel({
                       </div>
                     </div>
 
-                    <div className="feature-table-wrap">
-                      <table className="feature-table">
+                    <div className="suite-table-scroll">
+                      <table className="feature-table suite-report-table">
                         <thead>
                           <tr>
-                            <th>{tr("轮次")}</th>
-                            <th>{tr("阶段")}</th>
+                            <th className="is-center">{tr("轮次")}</th>
+                            <th className="is-center">{tr("阶段")}</th>
                             <th>{tr("发送用例")}</th>
-                            <th>{tr("判定结果")}</th>
+                            <th className="is-center">{tr("判定结果")}</th>
                             <th>{tr("开始 / 结束")}</th>
                             <th>{tr("耗时")}</th>
                             <th>TX / RX</th>
@@ -1034,8 +1150,8 @@ export default function TestSuitePanel({
                         <tbody>
                           {liveRows.map((row) => (
                             <tr key={`${row.round}:${row.stepId}`}>
-                              <td>{row.round}</td>
-                              <td>
+                              <td className="is-center">{row.round}</td>
+                              <td className="is-center">
                                 <span
                                   className={`suite-stage-badge ${row.parallel ? "is-parallel" : ""}`}
                                 >
@@ -1047,7 +1163,7 @@ export default function TestSuitePanel({
                                 <strong>{row.caseName}</strong>
                                 {row.note && <small>{row.note}</small>}
                               </td>
-                              <td>
+                              <td className="is-center">
                                 <span
                                   className={`suite-status-tag ${suiteStatusClass(row.status)}`}
                                 >

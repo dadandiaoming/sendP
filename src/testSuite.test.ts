@@ -6,12 +6,20 @@ import type { Project, SendCase } from "./projectModel";
 import { createProjectWorkspace, BLANK_TEMPLATE_ID } from "./projectWorkflow";
 import type { CaseRun } from "./caseRunner";
 import {
+  autoLayoutSuiteGraph,
+  compileSuiteGraph,
+  deriveEdgesFromSteps,
   groupSuiteStages,
   newSuiteStep,
   newTestSuite,
+  pruneSuiteEdges,
+  SUITE_START_NODE_ID,
+  suiteEdgeId,
   suiteReportWorkbook,
+  syncCanvasFromTableSteps,
   TestSuiteRunner,
   validateSuiteRunnable,
+  wouldCreateSuiteCycle,
 } from "./testSuite";
 import type { SuiteCaseBridge, TestSuite } from "./testSuite";
 
@@ -271,5 +279,83 @@ describe("testSuite orchestration and validation", () => {
       "skipped",
     ]);
     expect(state.history[2].message).toContain("跳过");
+  });
+
+  it("compiles freeform DAG wires into serial/parallel stages, prevents cycles, and syncs bidirectionally", () => {
+    const { project, caseA, caseB, caseContinuous, ws } = makeFixture();
+    const s1 = { ...newSuiteStep(caseA), id: "s1", x: 220, y: 120 };
+    const s2 = { ...newSuiteStep(caseB), id: "s2", x: 500, y: 240 };
+    const s3 = { ...newSuiteStep(caseContinuous), id: "s3", x: 500, y: 60 };
+    const s4 = { ...newSuiteStep(caseA), id: "s4", x: 780, y: 120 };
+
+    // Start -> s1 -> (s2, s3 in parallel) -> s4
+    const edges = [
+      {
+        id: suiteEdgeId(SUITE_START_NODE_ID, "s1"),
+        from: SUITE_START_NODE_ID,
+        to: "s1",
+      },
+      { id: suiteEdgeId("s1", "s2"), from: "s1", to: "s2" },
+      { id: suiteEdgeId("s1", "s3"), from: "s1", to: "s3" },
+      { id: suiteEdgeId("s2", "s4"), from: "s2", to: "s4" },
+      { id: suiteEdgeId("s3", "s4"), from: "s3", to: "s4" },
+    ];
+
+    // Cycle check: s4 -> s1 or s2 -> s1 must be rejected, s1 -> s4 is acyclic
+    expect(wouldCreateSuiteCycle(edges, "s4", "s1")).toBe(true);
+    expect(wouldCreateSuiteCycle(edges, "s2", "s1")).toBe(true);
+    expect(wouldCreateSuiteCycle(edges, "s1", SUITE_START_NODE_ID)).toBe(true);
+    expect(wouldCreateSuiteCycle(edges, "s1", "s4")).toBe(false);
+
+    const compiled = compileSuiteGraph([s1, s2, s3, s4], edges);
+    // Within parallel stage 2, s3 (y=60) sorts above s2 (y=240)
+    expect(compiled.steps.map((s) => s.id)).toEqual(["s1", "s3", "s2", "s4"]);
+    expect(compiled.steps.map((s) => Boolean(s.withPrevious))).toEqual([
+      false,
+      false,
+      true,
+      false,
+    ]);
+
+    const stages = groupSuiteStages(compiled.steps);
+    expect(stages).toHaveLength(3);
+    expect(stages[0].steps.map((s) => s.id)).toEqual(["s1"]);
+    expect(stages[1].parallel).toBe(true);
+    expect(stages[1].steps.map((s) => s.id)).toEqual(["s3", "s2"]);
+    expect(stages[2].steps.map((s) => s.id)).toEqual(["s4"]);
+
+    // Disabling the first step of a parallel stage must keep the remaining sibling in Stage 2 (not collapse into Stage 1)
+    const disabledFirstSibling = compiled.steps.map((s) =>
+      s.id === "s3" ? { ...s, enabled: false } : s,
+    );
+    const recompiled = compileSuiteGraph(disabledFirstSibling, edges);
+    const stagesAfterDisable = groupSuiteStages(recompiled.steps);
+    expect(stagesAfterDisable).toHaveLength(3);
+    expect(stagesAfterDisable[1].steps.map((s) => s.id)).toEqual(["s2"]);
+
+    // Isolated newly dropped node appends safely after wired stages until wired
+    const isolated = { ...newSuiteStep(caseB), id: "s5", x: 300, y: 360 };
+    const withIsolated = compileSuiteGraph(
+      [...compiled.steps, isolated],
+      edges,
+    );
+    expect(groupSuiteStages(withIsolated.steps)).toHaveLength(4);
+
+    // Table sync and workspace persistence validation
+    const synced = syncCanvasFromTableSteps(compiled.steps);
+    expect(deriveEdgesFromSteps(synced.steps)).toHaveLength(5);
+    const laidOut = autoLayoutSuiteGraph(
+      { steps: synced.steps, edges: synced.edges, startPos: synced.startPos },
+      false,
+    );
+    project.suites = [
+      {
+        ...newTestSuite(project),
+        steps: laidOut.steps,
+        edges: pruneSuiteEdges(laidOut.edges, laidOut.steps),
+        startPos: laidOut.startPos,
+      },
+    ];
+    expect(() => validateWorkspace(ws)).not.toThrow();
   });
 });
